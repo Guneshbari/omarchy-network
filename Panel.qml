@@ -182,9 +182,18 @@ Panel {
   property bool cursorActive: false
 
   // Keyboard focus zone for the panel. j/k crosses row boundaries:
-  // header actions ⇄ band ⇄ hotspot ⇄ wired ⇄ DNS row ⇄ Wi-Fi networks.
-  property string focusSection: "dns"  // "header" | "band" | "hotspot" | "wired" | "dns" | "wifi"
+  // header actions ⇄ DNS row ⇄ tabs ⇄ [band ⇄ Wi-Fi | hotspot | wired]
+  property string focusSection: "dns"  // "header" | "dns" | "tabs" | "band" | "hotspot" | "wired" | "wifi"
   property int headerIndex: 0
+  property string activeTab: "wifi"  // "wifi" | "hotspot" | "wired" (extensible for future VPN tab)
+  property int tabCursorIndex: 0
+  readonly property var visibleTabs: {
+    var list = []
+    if (wifiStationAvailable) list.push({ id: "wifi", label: "Wi-Fi" })
+    if (hasHotspotSupport) list.push({ id: "hotspot", label: "Hotspot" })
+    if (hasWired) list.push({ id: "wired", label: "Wired" })
+    return list
+  }
   readonly property bool canDisconnect: !!connectedWifiNetwork
   readonly property bool headerHasDisconnect: false
   readonly property bool canShareWifi: (info.type === "wifi" && canShareNetwork(connectedWifiNetwork)) || root.hotspotActive
@@ -255,6 +264,64 @@ Panel {
     if (!bandPillsVisible) bandAutoFocused = true
   }
 
+  onHasHotspotSupportChanged: {
+    if (!hasHotspotSupport && activeTab === "hotspot") {
+      selectTab(visibleTabs.length > 0 ? visibleTabs[0].id : "wifi", false)
+    }
+  }
+
+  onWifiStationAvailableChanged: {
+    if (!wifiStationAvailable && activeTab === "wifi") {
+      selectTab(visibleTabs.length > 0 ? visibleTabs[0].id : "wired", false)
+    }
+  }
+
+  function activeTabIndex() {
+    for (var i = 0; i < visibleTabs.length; i++) {
+      if (visibleTabs[i].id === activeTab) return i
+    }
+    return 0
+  }
+
+  function selectTab(tabId, fromTabBar) {
+    var target = visibleTabs.length > 0 ? visibleTabs[0].id : "wifi"
+    var idx = 0
+    for (var i = 0; i < visibleTabs.length; i++) {
+      if (visibleTabs[i].id === tabId) {
+        target = tabId
+        idx = i
+        break
+      }
+    }
+    tabCursorIndex = idx
+    if (activeTab === target) return
+    cancelPasswordPrompt()
+    if (hotspotEditing) cancelHotspotEdit()
+    if (hotspotInputFocused || wiredInputFocused) {
+      hotspotInputFocused = false
+      wiredInputFocused = false
+      if (root.opened && keyCatcher) keyCatcher.forceActiveFocus()
+    }
+    activeTab = target
+    if (fromTabBar) {
+      focusSection = "tabs"
+    } else if (target === "hotspot") {
+      focusSection = "hotspot"
+      hotspotRow = 0
+    } else if (target === "wired") {
+      focusSection = "wired"
+      wiredRow = 0
+    } else {
+      focusSection = (wifiStationAvailable && wifiNetworks.length > 0) ? "wifi" : "dns"
+    }
+  }
+
+  function selectTabByDelta(delta) {
+    if (visibleTabs.length === 0) return
+    var next = Math.max(0, Math.min(visibleTabs.length - 1, activeTabIndex() + delta))
+    selectTab(visibleTabs[next].id, true)
+  }
+
   function clampHeaderIndex() {
     var max = Math.max(0, headerActionCount - 1)
     if (headerIndex > max) headerIndex = max
@@ -286,7 +353,7 @@ Panel {
     function showHotspotQr() { root.summonHotspotQr() }
     function dismissHotspotQr() { root.dismissHotspotQr() }
     function speedTest() { root.summonSpeedTest() }
-    function editHotspot() { root.open(); root.openHotspotEdit() }
+    function editHotspot() { root.open(); root.selectTab("hotspot", false); root.openHotspotEdit() }
     function toggleHotspot() { root.toggleHotspot() }
   }
 
@@ -303,7 +370,7 @@ Panel {
     function showHotspotQr() { root.summonHotspotQr() }
     function dismissHotspotQr() { root.dismissHotspotQr() }
     function speedTest() { root.summonSpeedTest() }
-    function editHotspot() { root.open(); root.openHotspotEdit() }
+    function editHotspot() { root.open(); root.selectTab("hotspot", false); root.openHotspotEdit() }
     function toggleHotspot() { root.toggleHotspot() }
   }
 
@@ -478,14 +545,17 @@ Panel {
   onOpenedChanged: {
     if (opened) {
       refresh(true)
+      selectTab(wifiStationAvailable ? "wifi" : (visibleTabs.length > 0 ? visibleTabs[0].id : "wifi"), false)
       selectedIndex = wifiNetworks.length > 0 ? 0 : -1
       wifiActionFocused = false
-      focusSection = wifiNetworks.length > 0 ? "wifi" : "dns"
+      focusSection = (wifiStationAvailable && wifiNetworks.length > 0) ? "wifi" : "dns"
       var idx = dnsProviders.indexOf(dnsProvider)
       dnsIndex = idx >= 0 ? idx : 0
       syncBandIndex()
       cursorActive = false
     } else {
+      hotspotInputFocused = false
+      wiredInputFocused = false
       // Drop a restart armed by this open: without it a close/reopen inside
       // the 100ms window reuses the running timer and re-enables the scanner
       // almost immediately, undoing the deferral #6605 restored.
@@ -1307,11 +1377,15 @@ Panel {
 
   function installLinuxWifiHotspot() {
     root.close()
+    // Execute the standalone script file instead of passing an inline script
+    // containing `${...}` / quotes through the terminal launcher chain.
+    var scriptPath = decodeURIComponent(Qt.resolvedUrl("scripts/install-repeater.sh").toString().replace(/^file:\/\//, ""))
+    var cmd = "bash " + Util.shellQuote(scriptPath)
     if (root.bar && typeof root.bar.run === "function") {
-      var launcher = "omarchy-launch-floating-terminal-with-presentation " + Util.shellQuote(Model.installRepeaterScript)
+      var launcher = "omarchy-launch-floating-terminal-with-presentation " + Util.shellQuote(cmd)
       root.bar.run(launcher)
     } else {
-      Quickshell.execDetached(["omarchy-launch-floating-terminal-with-presentation", Model.installRepeaterScript])
+      Quickshell.execDetached(["omarchy-launch-floating-terminal-with-presentation", cmd])
     }
   }
 
@@ -1682,6 +1756,7 @@ Panel {
       } else {
         root.hotspotStatusMsg = hotspotApplyErr.text ? hotspotApplyErr.text.trim() : "Failed to execute"
         root.hotspotStatusIsError = true
+        if (root.opened && root.hasHotspotSupport) root.selectTab("hotspot", false)
         root.refreshHotspot()
       }
     }
@@ -1851,61 +1926,79 @@ Panel {
           if (dy >= 0) return
         }
         if (dy !== 0) {
-          // Vertical order is header ⇄ band ⇄ hotspot ⇄ wired ⇄ DNS ⇄ wifi
+          // Vertical order is header ⇄ DNS ⇄ tabs ⇄ [band ⇄ wifi | hotspot | wired]
           if (root.focusSection === "header") {
             if (dy > 0) {
-              if (root.canSelectBand) {
-                root.focusSection = "band"
-                root.bandAutoFocused = true
-              } else if (root.hasHotspotSupport) {
-                root.focusSection = "hotspot"
-                root.hotspotRow = 0
-              } else if (root.hasWired) {
-                root.focusSection = "wired"
-                root.wiredRow = 0
-              } else {
-                root.focusSection = "dns"
+              root.focusSection = "dns"
+            }
+          } else if (root.focusSection === "dns") {
+            if (dy < 0) {
+              if (root.headerActionCount > 0) {
+                root.focusSection = "header"
+                root.headerIndex = 0
               }
+            } else if (root.visibleTabs.length > 1) {
+              root.focusSection = "tabs"
+              root.tabCursorIndex = root.activeTabIndex()
+            } else if (root.activeTab === "hotspot" && root.hasHotspotSupport) {
+              root.focusSection = "hotspot"
+              root.hotspotRow = 0
+            } else if (root.activeTab === "wired" && root.hasWired) {
+              root.focusSection = "wired"
+              root.wiredRow = 0
+            } else if (root.canSelectBand) {
+              root.focusSection = "band"
+              root.bandAutoFocused = true
+            } else if (root.wifiStationAvailable && root.wifiNetworks.length > 0) {
+              root.focusSection = "wifi"
+              if (root.selectedIndex < 0) root.selectedIndex = 0
+            }
+          } else if (root.focusSection === "tabs") {
+            if (dy < 0) {
+              root.focusSection = "dns"
+            } else if (root.activeTab === "hotspot" && root.hasHotspotSupport) {
+              root.focusSection = "hotspot"
+              root.hotspotRow = 0
+            } else if (root.activeTab === "wired" && root.hasWired) {
+              root.focusSection = "wired"
+              root.wiredRow = 0
+            } else if (root.canSelectBand) {
+              root.focusSection = "band"
+              root.bandAutoFocused = true
+            } else if (root.wifiStationAvailable && root.wifiNetworks.length > 0) {
+              root.focusSection = "wifi"
+              if (root.selectedIndex < 0) root.selectedIndex = 0
             }
           } else if (root.focusSection === "band") {
             if (dy < 0) {
               if (!root.bandAutoFocused) {
                 root.bandAutoFocused = true
-              } else if (root.headerActionCount > 0) {
-                root.focusSection = "header"
-                root.headerIndex = 0
+              } else if (root.visibleTabs.length > 1) {
+                root.focusSection = "tabs"
+                root.tabCursorIndex = root.activeTabIndex()
+              } else {
+                root.focusSection = "dns"
               }
             } else if (root.bandAutoFocused && root.bandPillsVisible) {
               root.bandAutoFocused = false
-            } else if (root.hasHotspotSupport) {
-              root.focusSection = "hotspot"
-              root.hotspotRow = 0
-            } else if (root.hasWired) {
-              root.focusSection = "wired"
-              root.wiredRow = 0
-            } else {
-              root.focusSection = "dns"
+            } else if (root.wifiStationAvailable && root.wifiNetworks.length > 0) {
+              root.focusSection = "wifi"
+              if (root.selectedIndex < 0) root.selectedIndex = 0
             }
           } else if (root.focusSection === "hotspot") {
             if (dy < 0) {
               if (root.hotspotRow === 1) {
                 root.hotspotRow = 0
-              } else if (root.canSelectBand) {
-                root.focusSection = "band"
-                root.bandAutoFocused = !root.bandPillsVisible
-              } else if (root.headerActionCount > 0) {
-                root.focusSection = "header"
-                root.headerIndex = 0
+              } else if (root.visibleTabs.length > 1) {
+                root.focusSection = "tabs"
+                root.tabCursorIndex = root.activeTabIndex()
+              } else {
+                root.focusSection = "dns"
               }
             } else {
               if (root.hotspotRow === 0) {
                 root.hotspotRow = 1
                 root.hotspotActionIndex = 0
-              } else if (root.hasWired) {
-                root.focusSection = "wired"
-                root.wiredRow = 0
-              } else {
-                root.focusSection = "dns"
               }
             }
           } else if (root.focusSection === "wired") {
@@ -1919,18 +2012,11 @@ Panel {
                 }
               } else if (root.wiredRow === 1) {
                 root.wiredRow = 0
+              } else if (root.visibleTabs.length > 1) {
+                root.focusSection = "tabs"
+                root.tabCursorIndex = root.activeTabIndex()
               } else {
-                if (root.hasHotspotSupport) {
-                  root.focusSection = "hotspot"
-                  root.hotspotRow = 1
-                  root.hotspotActionIndex = 0
-                } else if (root.canSelectBand) {
-                  root.focusSection = "band"
-                  root.bandAutoFocused = !root.bandPillsVisible
-                } else if (root.headerActionCount > 0) {
-                  root.focusSection = "header"
-                  root.headerIndex = 0
-                }
+                root.focusSection = "dns"
               }
             } else {
               if (root.wiredRow === 0) {
@@ -1942,49 +2028,28 @@ Panel {
                 } else if (root.wiredSelectedMethod === "auto" && root.wiredMethod !== "auto") {
                   root.wiredRow = 2
                   root.wiredActionIndex = 0
-                } else {
-                  root.focusSection = "dns"
                 }
-              } else {
-                root.focusSection = "dns"
               }
-            }
-          } else if (root.focusSection === "dns") {
-            if (dy < 0) {
-              if (root.hasWired) {
-                root.focusSection = "wired"
-                if (root.wiredSelectedMethod === "manual") {
-                  root.wiredRow = 2
-                  root.wiredActionIndex = 0
-                } else {
-                  root.wiredRow = 1
-                  root.wiredIndex = 0
-                }
-              } else if (root.hasHotspotSupport) {
-                root.focusSection = "hotspot"
-                root.hotspotRow = 1
-                root.hotspotActionIndex = 0
-              } else if (root.canSelectBand) {
-                root.focusSection = "band"
-                root.bandAutoFocused = !root.bandPillsVisible
-              } else if (root.headerActionCount > 0) {
-                root.focusSection = "header"
-                root.headerIndex = 0
-              }
-            } else if (root.wifiNetworks.length > 0) {
-              root.focusSection = "wifi"
-              if (root.selectedIndex < 0) root.selectedIndex = 0
             }
           } else {  // wifi
             if (dy < 0 && root.selectedIndex <= 0) {
-              root.focusSection = "dns"
               root.wifiActionFocused = false
+              if (root.canSelectBand) {
+                root.focusSection = "band"
+                root.bandAutoFocused = !root.bandPillsVisible
+              } else if (root.visibleTabs.length > 1) {
+                root.focusSection = "tabs"
+                root.tabCursorIndex = root.activeTabIndex()
+              } else {
+                root.focusSection = "dns"
+              }
             }
             else root.selectByDelta(dy)
           }
         }
         if (dx !== 0) {
           if (root.focusSection === "header") root.selectHeaderByDelta(dx)
+          else if (root.focusSection === "tabs") root.selectTabByDelta(dx)
           else if (root.focusSection === "band") { if (!root.bandAutoFocused) root.selectBandByDelta(dx) }
           else if (root.focusSection === "hotspot") root.selectHotspotByDelta(dx)
           else if (root.focusSection === "wired") root.selectWiredByDelta(dx)
@@ -1995,6 +2060,10 @@ Panel {
       onActivateRequested: {
         if (root.cursorActive) {
           if (root.focusSection === "header") root.activateHeader()
+          else if (root.focusSection === "tabs") {
+            var tab = root.visibleTabs[root.tabCursorIndex]
+            if (tab) root.selectTab(tab.id, true)
+          }
           else if (root.focusSection === "band") root.activateBand()
           else if (root.focusSection === "hotspot") root.activateHotspot()
           else if (root.focusSection === "wired") root.activateWired()
@@ -2232,13 +2301,119 @@ Panel {
         }
       }
 
-      // Wi-Fi band selection. Only on Wi-Fi, and only when the network answers
-      // on more than one band -- a single-band AP has nothing to toggle.
+      // Common DNS provider selection (applies globally to both Wi-Fi and Wired).
       PanelSeparator {
-        visible: root.canSelectBand
         foreground: root.bar.foreground
       }
 
+      Column {
+        width: parent.width
+        spacing: Style.space(10)
+
+        PanelSectionHeader {
+          text: "DNS PROVIDER"
+          foreground: root.bar.foreground
+          fontFamily: root.bar.fontFamily
+        }
+
+        Row {
+          id: dnsRow
+          width: parent.width
+          spacing: Style.space(6)
+
+          readonly property int count: 4
+          readonly property real cellWidth: (width - spacing * (count - 1)) / count
+
+          DnsProviderPill {
+            provider: "DHCP"
+            index: 0
+            tooltipText: "Use DNS from DHCP"
+            width: dnsRow.cellWidth
+            onClicked: root.setDns(provider)
+          }
+
+          DnsProviderPill {
+            provider: "Cloudflare"
+            index: 1
+            tooltipText: "Set DNS to Cloudflare"
+            width: dnsRow.cellWidth
+            onClicked: root.setDns(provider)
+          }
+
+          DnsProviderPill {
+            provider: "Google"
+            index: 2
+            tooltipText: "Set DNS to Google"
+            width: dnsRow.cellWidth
+            onClicked: root.setDns(provider)
+          }
+
+          DnsProviderPill {
+            provider: "Custom"
+            index: 3
+            tooltipText: "Set custom DNS servers"
+            width: dnsRow.cellWidth
+            onClicked: root.setDns(provider)
+          }
+        }
+      }
+
+      // Section tabs (compact single-column organization; extensible for VPN)
+      PanelSeparator {
+        visible: root.visibleTabs.length > 1
+        foreground: root.bar.foreground
+      }
+
+      Row {
+        id: tabBar
+        visible: root.visibleTabs.length > 1
+        width: parent.width
+        spacing: Style.space(6)
+
+        readonly property int count: Math.max(1, root.visibleTabs.length)
+        readonly property real cellWidth: (width - spacing * (count - 1)) / count
+
+        Repeater {
+          model: root.visibleTabs
+
+          delegate: Button {
+            required property var modelData
+            required property int index
+            width: tabBar.cellWidth
+            text: modelData.label
+            fontSize: Style.font.bodySmall
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            horizontalPadding: Style.space(6)
+            verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
+            bordered: true
+            active: root.activeTab === modelData.id
+            hasCursor: root.cursorActive && root.focusSection === "tabs" && root.tabCursorIndex === index
+            onHovered: function(isHovered) {
+              if (!isHovered) return
+              root.cursorActive = true
+              root.focusSection = "tabs"
+              root.tabCursorIndex = index
+            }
+            onClicked: root.selectTab(modelData.id, true)
+          }
+        }
+      }
+
+      PanelSeparator {
+        visible: root.visibleTabs.length > 0
+        foreground: root.bar.foreground
+      }
+
+      // Tab 1: Wi-Fi (Band and Wi-Fi networks)
+      Column {
+        id: wifiTabColumn
+        visible: root.activeTab === "wifi" && root.wifiStationAvailable
+        width: parent.width
+        spacing: Style.space(12)
+
+      // Wi-Fi band selection. Only on Wi-Fi, and only when the network answers
+      // on more than one band -- a single-band AP has nothing to toggle.
       Column {
         visible: root.canSelectBand
         width: parent.width
@@ -2362,15 +2537,78 @@ Panel {
         }
       }
 
-      // Wi-Fi Hotspot
+      // Wi-Fi networks (only if a Wi-Fi station is available).
       PanelSeparator {
-        visible: root.hasHotspotSupport
+        visible: root.canSelectBand && root.wifiStationAvailable
         foreground: root.bar.foreground
       }
 
+      PanelSectionHeader {
+        visible: root.wifiStationAvailable && root.scanning
+        text: "SCANNING WI-FI…"
+        foreground: root.bar.foreground
+        fontFamily: root.bar.fontFamily
+      }
+
+      // Scrollable network list — cap the height so a busy neighbourhood
+      // doesn't push the popup off-screen. ListView (vs Repeater+Column)
+      // gives us positionViewAtIndex for free, which is what keeps the
+      // keyboard-selected row scrolled into view as j/k walk past the
+      // visible window.
+      ListView {
+        id: networkList
+        visible: root.wifiStationAvailable
+        width: parent.width
+        height: Math.min(contentHeight, Style.space(240))
+        spacing: Style.space(4)
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: contentHeight > height
+
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+        model: root.wifiStationAvailable ? root.wifiNetworks : []
+        currentIndex: root.selectedIndex
+        onCurrentIndexChanged: if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
+
+        // Wrapper takes the required props from ListView's delegate context
+        // (which doesn't bind into nested `component` declarations like
+        // NetworkRow) and passes them down explicitly.
+        delegate: Item {
+          required property var modelData
+          required property int index
+          readonly property string sectionTitle: root.wifiSectionTitle(index)
+          width: ListView.view.width
+          height: delegateColumn.implicitHeight
+
+          Column {
+            id: delegateColumn
+            width: parent.width
+            spacing: Style.space(4)
+
+            PanelSectionHeader {
+              visible: sectionTitle !== ""
+              text: sectionTitle
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+              height: visible ? implicitHeight : 0
+            }
+
+            NetworkRow {
+              id: row
+              width: parent.width
+              net: modelData
+              index: parent.parent.index
+            }
+          }
+        }
+      }
+      }
+
+      // Tab 2: Wi-Fi Hotspot / Repeater
       Column {
         id: hotspotSection
-        visible: root.hasHotspotSupport
+        visible: root.activeTab === "hotspot" && root.hasHotspotSupport
         width: parent.width
         spacing: Style.space(8)
 
@@ -3121,15 +3359,10 @@ Panel {
         }
       }
 
-      // Wired connection (IPv4 configuration)
-      PanelSeparator {
-        visible: root.hasWired
-        foreground: root.bar.foreground
-      }
-
+      // Tab 3: Wired connection (IPv4 configuration)
       Column {
         id: wiredSection
-        visible: root.hasWired
+        visible: root.activeTab === "wired" && root.hasWired
         width: parent.width
         spacing: Style.space(8)
 
@@ -3517,131 +3750,6 @@ Panel {
             root.wiredRow = 2
           }
           onClicked: root.applyWired("auto")
-        }
-      }
-
-      // DNS provider selection.
-      PanelSeparator {
-        foreground: root.bar.foreground
-      }
-
-      Column {
-        width: parent.width
-        spacing: Style.space(10)
-
-        PanelSectionHeader {
-          text: "DNS PROVIDER"
-          foreground: root.bar.foreground
-          fontFamily: root.bar.fontFamily
-        }
-
-        Row {
-          id: dnsRow
-          width: parent.width
-          spacing: Style.space(6)
-
-          readonly property int count: 4
-          readonly property real cellWidth: (width - spacing * (count - 1)) / count
-
-          DnsProviderPill {
-            provider: "DHCP"
-            index: 0
-            tooltipText: "Use DNS from DHCP"
-            width: dnsRow.cellWidth
-            onClicked: root.setDns(provider)
-          }
-
-          DnsProviderPill {
-            provider: "Cloudflare"
-            index: 1
-            tooltipText: "Set DNS to Cloudflare"
-            width: dnsRow.cellWidth
-            onClicked: root.setDns(provider)
-          }
-
-          DnsProviderPill {
-            provider: "Google"
-            index: 2
-            tooltipText: "Set DNS to Google"
-            width: dnsRow.cellWidth
-            onClicked: root.setDns(provider)
-          }
-
-          DnsProviderPill {
-            provider: "Custom"
-            index: 3
-            tooltipText: "Set custom DNS servers"
-            width: dnsRow.cellWidth
-            onClicked: root.setDns(provider)
-          }
-        }
-      }
-
-
-      // Wi-Fi networks (only if a Wi-Fi station is available).
-      PanelSeparator {
-        visible: root.wifiStationAvailable
-        foreground: root.bar.foreground
-      }
-
-      PanelSectionHeader {
-        visible: root.wifiStationAvailable && root.scanning
-        text: "SCANNING WI-FI…"
-        foreground: root.bar.foreground
-        fontFamily: root.bar.fontFamily
-      }
-
-      // Scrollable network list — cap the height so a busy neighbourhood
-      // doesn't push the popup off-screen. ListView (vs Repeater+Column)
-      // gives us positionViewAtIndex for free, which is what keeps the
-      // keyboard-selected row scrolled into view as j/k walk past the
-      // visible window.
-      ListView {
-        id: networkList
-        visible: root.wifiStationAvailable
-        width: parent.width
-        height: Math.min(contentHeight, Style.space(240))
-        spacing: Style.space(4)
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        interactive: contentHeight > height
-
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-
-        model: root.wifiStationAvailable ? root.wifiNetworks : []
-        currentIndex: root.selectedIndex
-        onCurrentIndexChanged: if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
-
-        // Wrapper takes the required props from ListView's delegate context
-        // (which doesn't bind into nested `component` declarations like
-        // NetworkRow) and passes them down explicitly.
-        delegate: Item {
-          required property var modelData
-          required property int index
-          readonly property string sectionTitle: root.wifiSectionTitle(index)
-          width: ListView.view.width
-          height: delegateColumn.implicitHeight
-
-          Column {
-            id: delegateColumn
-            width: parent.width
-            spacing: Style.space(4)
-
-            PanelSectionHeader {
-              visible: sectionTitle !== ""
-              text: sectionTitle
-              foreground: root.bar.foreground
-              fontFamily: root.bar.fontFamily
-              height: visible ? implicitHeight : 0
-            }
-
-            NetworkRow {
-              id: row
-              width: parent.width
-              net: modelData
-              index: parent.parent.index
-            }
-          }
         }
       }
     }
