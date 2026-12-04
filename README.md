@@ -1,6 +1,6 @@
 # Network Manager with Wi-Fi Repeater & Hotspot for Omarchy
 
-A compact, keyboard-driven Network bar widget and management popup for the [Omarchy](https://omarchy.org/) Linux desktop shell (compatible with Omarchy 4.5+ / 4.6+ and Qt 6.12). Organizes **Wi-Fi** (including Enterprise PEAP), **Hotspot / Repeater**, and **Wired Ethernet** IPv4 configuration into tabs underneath a persistent global **DNS Provider** selector.
+A compact, keyboard-driven Network bar widget and management popup for the [Omarchy](https://omarchy.org/) Linux desktop shell (compatible with Omarchy 4.5+ / 4.6+ and Qt 6.12). Organizes **Wi-Fi** (including Enterprise PEAP), **Hotspot / Repeater**, and **Wired Ethernet** IPv4 configuration into tabs underneath a persistent global **DNS Provider** selector. The Omarchy 4.6 integration uses the shell's lazy panel-content lifecycle and `ShellIpc` routing, with compatibility retained for the legacy `omarchy.network` IPC target.
 
 ![Network Manager Preview](preview.png)
 
