@@ -156,7 +156,7 @@ Wired and hotspot background queries use finite timeouts. Overlapping clipboard 
 The repository includes strict manifest and entry-point checks, symlink detection, embedded Bash syntax checks, installer parity validation, source safety scans, and Node/Python regression suites. GitHub Actions uses SHA-pinned actions and read-only repository permissions, with separate Ubuntu static/mocked validation and pinned `create_ap` checksum verification.
 
 ### 5.6 Documentation and UI assets
-The README and changelog are being updated to cover the Omarchy 4.6 lazy panel lifecycle, current and legacy ShellIpc targets, null-safe theme fallback, Ethernet hardware gating, secret stdin lifecycle, and manifest clone metadata. `CONTRIBUTING.md` remains consistent with the current security and validation model. `BASELINE_AUDIT.md` is a historical audit of the earlier `770ee55` baseline and should remain unchanged as a historical record. Screenshots and preview assets reflect the three-tab interface; displayed IP addresses, SSIDs, and QR imagery have been sanitized in the updated assets.
+The README and changelog now cover the Omarchy 4.6 lazy panel lifecycle, current and legacy ShellIpc targets, null-safe theme fallback, Ethernet hardware gating, secret stdin lifecycle, and manifest clone metadata. `CONTRIBUTING.md` remains consistent with the current security and validation model. `BASELINE_AUDIT.md` is a historical audit of the earlier `770ee55` baseline and should remain unchanged as a historical record. Screenshots and preview assets reflect the three-tab interface; displayed IP addresses, SSIDs, and QR imagery have been sanitized in the updated assets.
 
 ## 6. Remaining Documented Limitations
 
@@ -192,12 +192,13 @@ The implementation is merged, GitHub Release `v1.3.0` is published, and the code
 
 Publication sequence:
 
-1. **Publish the GitHub Release** as `Network Manager v1.3.0`, selecting the existing verified `v1.3.0` tag and using the changelog notes.
-2. **Verify the published release** page, tag association, release title, and notes.
-3. **Submit the marketplace verification/update issue** for `community.network`, referencing the repository, release tag, implementation scope, and validation evidence.
-4. **Record the resulting GitHub Release URL and marketplace issue number/status** in this report after those operations succeed.
+1. Wait for the current documentation-head CI run to complete and confirm both jobs pass.
+2. Recreate the annotated `v1.3.0` tag at that exact tested `main` commit, force-update the remote tag, and verify that `refs/tags/v1.3.0^{}` equals the tested commit SHA.
+3. Confirm the already-published GitHub Release remains attached to `v1.3.0` and retains the correct title and notes.
+4. Update the prepared marketplace verification/update draft to reference the final commit SHA and existing `v1.3.0` release, then submit it manually.
+5. Record the final tag object/peeled SHA and marketplace issue URL/status here after verification.
 
-Do not recreate or move the verified tag as part of publication. The GitHub Release and marketplace submission must not be treated as complete until their respective operations have actually succeeded.
+The GitHub Release is already published. Do not report the marketplace update as submitted until the issue is actually created.
 
 ## 8. Release Scope Confirmation
 
