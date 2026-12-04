@@ -16,7 +16,7 @@ This minor release prepares `community.network` for Omarchy Plugin Marketplace u
 - Bounded Wayland clipboard paste (`timeout 1 wl-paste | head -c 2048`), sanitized SSID `displayText`, enforced `Text.PlainText` rendering, and capped `TextField` `maximumLength`.
 - Prevent late `hotspotProc` responses from restoring cleared plaintext hotspot PSKs after panel and QR overlay closure, and set `hotspotQrOpen` before `close()` in `summonHotspotQr()` so opening the QR overlay preserves the reveal/copy password row.
 - Fix bash parameter-expansion quote escaping in `escape_wifi_qr` (`hotspotQrScript`) so double quotes inside SSIDs or passphrases are escaped properly in `WIFI:` QR payloads.
-- Update `preview.png` and `screenshots/` assets (`panel.png`, `hotspot.png`, `hotspot_edit.png`, `wired.png`) to reflect the compact 3-tab UI.
+- Update `preview.png` and `screenshots/` assets (`panel.png`, `hotspot.png`, `hotspot_edit.png`, `hotspot_qr.png`, `wired.png`) to reflect the compact 3-tab UI; sanitize displayed IP addresses, SSIDs, and QR imagery in the latest screenshot update.
 
 ### Reliability & UI
 - Organize panel into compact `Wi-Fi`, `Hotspot`, and `Wired` tabs with a persistent common `DNS PROVIDER` selector across Wi-Fi and Wired modes.
@@ -31,6 +31,12 @@ This minor release prepares `community.network` for Omarchy Plugin Marketplace u
 - Add SHA-pinned GitHub Actions workflow (`.github/workflows/ci.yml`) clearly distinguishing Ubuntu static/mocked validation from host Omarchy runtime checks.
 - Add offline unit and mocked system-tool regression tests (`tests/model.test.js`, `tests/test_manifest_and_validate.py`, `tests/test_wired.py`, `tests/test_hotspot.py`, `tests/mock_harness.py`).
 - Add `BASELINE_AUDIT.md`, `RELEASE_READINESS.md`, and update `README.md` / `CONTRIBUTING.md` to match the current tabbed UI, dependencies, standalone repeater model, and recovery steps.
+- Record successful PR CI and maintainer-confirmed manual smoke testing in `RELEASE_READINESS.md`; see [PR #5](https://github.com/Guneshbari/omarchy-network/pull/5) and [CI run](https://github.com/Guneshbari/omarchy-network/actions/runs/47383958317).
+
+### Verification status
+- GitHub Actions CI run #4: **PASS** — static validation/mocked regression tests and pinned `create_ap` checksum verification both succeeded.
+- Maintainer-confirmed manual testing: **COMPLETE** for the affected UI, plugin lifecycle, shell reload, and network behavior; see the PR validation checklist.
+- Known hardware/driver and host-policy constraints remain documented in `README.md` and `RELEASE_READINESS.md`.
 
 ## [1.2.0] - 2026-11
 
