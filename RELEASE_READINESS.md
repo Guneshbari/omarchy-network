@@ -9,7 +9,7 @@
 - **Original baseline**: `770ee55e0cbe5291acd9191df943d3db6b9f2d1f`
 - **PR merge commit**: `54d1f017e0689bc02017211ca4c4f2fdcfeb9001`
 - **Release tag target commit**: `a438b135dfb7adc3f992120e1ab586c64de3a28b`
-- **Final readiness-report update**: Pending this documentation commit
+- **Readiness-report update commit**: Recorded in Git history; branch CI is triggered for this documentation-only update
 - **Manifest version**: `1.3.0`
 - **Remote `v1.3.0` tag**: Absent at verification time; tag creation is intentionally deferred until documentation is final and CI passes on the final commit.
 - **GitHub Release**: Not published
