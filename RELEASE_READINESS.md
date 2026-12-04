@@ -1,6 +1,6 @@
 # Release Readiness Report — `v1.3.0` (`community.network`)
 
-- **Verdict**: `READY_WITH_DOCUMENTED_LIMITATIONS` — implementation and baseline CI are ready; final tag creation is intentionally pending a fresh CI pass on the documentation-correction commit.
+- **Verdict**: `READY_FOR_PUBLICATION_WITH_DOCUMENTED_LIMITATIONS` — release tag is verified and tag-triggered CI passed; GitHub Release and marketplace submission remain pending.
 - **Repository**: `Guneshbari/omarchy-network`
 - **Release source**: `main`
 - **Merged PR**: [PR #5](https://github.com/Guneshbari/omarchy-network/pull/5)
@@ -8,7 +8,8 @@
 - **Target version**: `1.3.0` (`manifest.json`)
 - **Original baseline**: `770ee55e0cbe5291acd9191df943d3db6b9f2d1f`
 - **PR merge commit**: `54d1f017e0689bc02017211ca4c4f2fdcfeb9001`
-- **Documentation commit verified by baseline CI run #13**: `f046ff6a4c1fed4ce0d79c4f11944a3a39bc346a`
+- **Release tag target commit**: `a438b135dfb7adc3f992120e1ab586c64de3a28b`
+- **Final readiness-report update**: Pending this documentation commit
 - **Manifest version**: `1.3.0`
 - **Remote `v1.3.0` tag**: Absent at verification time; tag creation is intentionally deferred until documentation is final and CI passes on the final commit.
 - **GitHub Release**: Not published
@@ -19,29 +20,32 @@
 
 ## 1. Release State and Repository Verification
 
-The release implementation was merged into `main` through PR #5. The subsequent release-documentation commit is `f046ff6a4c1fed4ce0d79c4f11944a3a39bc346a`.
+The release implementation was merged into `main` through PR #5. The release tag has since been created and verified against the finalized release-source commit.
 
 | Item | Verified state |
 |---|---|
 | PR #5 | Merged |
 | PR merge commit | `54d1f017e0689bc02017211ca4c4f2fdcfeb9001` |
-| Documentation commit before this report correction | `f046ff6a4c1fed4ce0d79c4f11944a3a39bc346a` |
+| Release source commit | `a438b135dfb7adc3f992120e1ab586c64de3a28b` |
 | Manifest version | `1.3.0` |
-| Remote `v1.3.0` tag | Not found (HTTP 404 at verification time) |
+| Remote annotated tag object | `5694a33be45e105777a0fccd742040b61d93ed16` |
+| Remote tag target (`v1.3.0^{ }`, peeled) | `a438b135dfb7adc3f992120e1ab586c64de3a28b` |
+| Tag target matches intended release commit | **Yes** |
+| Tag-triggered CI | **PASS** — run #16 |
 | GitHub Release | Not published |
-| Marketplace verification issue | Pending |
+| Marketplace verification issue | Not submitted |
 
-The tag is intentionally absent. Do not create or publish it until the final documentation commit has passed CI. After the tag is pushed, verify that its peeled commit SHA equals the final `main` commit SHA.
+The annotated tag `v1.3.0` resolves to the intended release-source commit. The tag-triggered CI run completed successfully on that exact commit. The readiness-report update in this commit is administrative release-status documentation; it does not change the already-verified release source or move the release tag.
 
 ## 2. Automated Verification
 
-### 2.1 Latest completed baseline CI run
+### 2.1 Tag-triggered CI verification
 
-**CI run #13** — [View workflow run](https://github.com/Guneshbari/omarchy-network/actions/runs/47399879790)
+**CI run #16** — [View workflow run](https://github.com/Guneshbari/omarchy-network/actions/runs/47402082722)
 
-- Commit: `f046ff6a4c1fed4ce0d79c4f11944a3a39bc346a`
-- Event: Push to `main`
-- Run ID: `47399879790`
+- Commit: `a438b135dfb7adc3f992120e1ab586c64de3a28b`
+- Event: Push of tag `v1.3.0`
+- Run ID: `47402082722`
 - Overall conclusion: **SUCCESS**
 - Status: Completed
 
@@ -50,9 +54,9 @@ The tag is intentionally absent. Do not create or publish it until the final doc
 | Static Validation & Mocked Tests (Ubuntu) | **PASS** |
 | Verify Pinned create_ap Checksum | **PASS** |
 
-Both jobs completed successfully. The Ubuntu validation job runs the repository validator and regression suites with the configured CI dependencies, including ShellCheck. The checksum job verifies the pinned upstream `create_ap` source and expected patched SHA-256 checksum.
+Both required jobs completed successfully on the exact commit targeted by the remote `v1.3.0` tag. The Ubuntu validation job ran the repository validator and regression suites with the configured CI dependencies. The checksum job verified the pinned upstream `create_ap` source and expected patched SHA-256 checksum.
 
-**Important commit boundary:** Run #13 verifies commit `f046ff6a4c1fed4ce0d79c4f11944a3a39bc346a`. This report correction creates a later documentation commit. That new commit must receive its own successful CI run before the release tag is created. Do not describe run #13 as testing a commit that did not yet exist.
+**Commit boundary:** Run #16 validates the tagged release-source commit `a438b135...`. The readiness-report-only update being made now will create a later `main` commit and will receive its own normal branch CI run; it does not alter the release tag or the tested release source.
 
 ### 2.2 Earlier CI history
 
@@ -176,17 +180,24 @@ These are platform and environment constraints, not outstanding failures in the 
 
 ## 7. Release Sign-Off and Publication
 
-The implementation has been merged and the baseline CI run #13 passed. The remote tag is absent by design. The report correction must also pass CI before tagging.
+The implementation is merged, the annotated `v1.3.0` tag is present and points to the intended release-source commit, and both required jobs passed in tag-triggered CI run #16.
+
+| Publication item | Current state |
+|---|---|
+| Release implementation merged | **Complete** |
+| Annotated `v1.3.0` tag | **Complete and verified** |
+| Tag-triggered CI | **Passed** |
+| GitHub Release | **Pending publication** |
+| Marketplace verification issue for `community.network` | **Pending submission** |
 
 Publication sequence:
 
-1. **Commit the final documentation correction** to `main`.
-2. **Verify the new commit's CI run** — both `Static Validation & Mocked Tests (Ubuntu)` and `Verify Pinned create_ap Checksum` must complete successfully.
-3. **Create and push the annotated `v1.3.0` tag** against that exact tested commit. Verify locally and remotely that the tag resolves to the final `main` commit.
-4. **Publish the GitHub Release** as `Network Manager v1.3.0`, using the verified tag and changelog notes.
-5. **Submit the marketplace update** for `community.network`, referencing the repository, release tag, implementation scope, and validation evidence.
+1. **Publish the GitHub Release** as `Network Manager v1.3.0`, selecting the existing verified `v1.3.0` tag and using the changelog notes.
+2. **Verify the published release** page, tag association, release title, and notes.
+3. **Submit the marketplace verification/update issue** for `community.network`, referencing the repository, release tag, implementation scope, and validation evidence.
+4. **Record the resulting GitHub Release URL and marketplace issue number/status** in this report after those operations succeed.
 
-Do not publish the GitHub Release or marketplace update before the tag and its target commit are verified. The GitHub Release and marketplace submission must not be treated as complete until their respective operations have actually succeeded.
+Do not recreate or move the verified tag as part of publication. The GitHub Release and marketplace submission must not be treated as complete until their respective operations have actually succeeded.
 
 ## 8. Release Scope Confirmation
 
@@ -194,4 +205,4 @@ The `v1.3.0` release includes the security, compatibility, reliability, UI, vali
 
 WireGuard/VPN integration from PR #3 remains intentionally excluded. It must continue to be developed and reviewed independently and must not be included in the `v1.3.0` release source.
 
-**Final release acceptance criterion:** The `v1.3.0` tag must identify the exact commit containing the finalized release source and documentation, and both CI jobs must pass on that exact commit before publication.
+**Final release acceptance criterion:** The existing `v1.3.0` tag identifies the verified release-source commit `a438b135...`, and both required CI jobs passed on that exact commit. The remaining actions are GitHub Release publication and marketplace submission.
