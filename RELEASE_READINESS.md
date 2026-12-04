@@ -29,7 +29,7 @@ The release implementation was merged into `main` through PR #5. The release tag
 | Release source commit | `a438b135dfb7adc3f992120e1ab586c64de3a28b` |
 | Manifest version | `1.3.0` |
 | Remote annotated tag object | `5694a33be45e105777a0fccd742040b61d93ed16` |
-| Remote tag target (`v1.3.0^{ }`, peeled) | `a438b135dfb7adc3f992120e1ab586c64de3a28b` |
+| Remote tag target (`v1.3.0^{}`, peeled) | `a438b135dfb7adc3f992120e1ab586c64de3a28b` |
 | Tag target matches intended release commit | **Yes** |
 | Tag-triggered CI | **PASS** — run #16 |
 | GitHub Release | Not published |
