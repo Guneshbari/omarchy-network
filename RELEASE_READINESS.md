@@ -193,7 +193,7 @@ The implementation is merged and GitHub Release `v1.3.0` is published. Verify th
 Publication sequence:
 
 1. Confirm the published GitHub Release remains attached to `v1.3.0` and retains the correct title and notes.
-2. Update the prepared marketplace verification/update draft to reference final commit `5f97f7b2e2f6c2e07633e988d35f8a7e81271d42` and the existing `v1.3.0` release, then submit it manually.
+2. Update the prepared marketplace verification/update draft to reference the exact `main` commit verified in the final `git ls-remote` and CI checks, alongside the existing `v1.3.0` release, then submit it manually.
 3. Record the marketplace issue URL and status here after the issue is created.
 
 The GitHub Release is already published. Do not report the marketplace update as submitted until the issue is actually created.
@@ -204,4 +204,4 @@ The `v1.3.0` release includes the security, compatibility, reliability, UI, vali
 
 WireGuard/VPN integration from PR #3 remains intentionally excluded. It must continue to be developed and reviewed independently and must not be included in the `v1.3.0` release source.
 
-**Final release acceptance criterion:** `manifest.json` and the marketplace submission both identify version `1.3.0`; both CI jobs pass on final commit `5f97f7b2e2f6c2e07633e988d35f8a7e81271d42`; the annotated `v1.3.0` tag peels to that exact commit; and the published GitHub Release remains attached to that tag. Marketplace update submission remains the only outstanding publication action.
+**Final release acceptance criterion:** `manifest.json` and the marketplace submission both identify version `1.3.0`; both CI jobs pass on the current `main` HEAD; the annotated `v1.3.0` tag peels to that same commit; and the published GitHub Release remains attached to that tag. Marketplace update submission remains the only outstanding publication action.
