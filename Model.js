@@ -514,27 +514,32 @@ var createApRootHelper =
   '  done\n' +
   '}\n' +
   '\n' +
-  'case "${1:-}" in\n' +
-  '  start)\n' +
-  '    shift\n' +
-  '    secure_rundir\n' +
-  '    reap_stale_dnsmasq\n' +
-  '    exec "$bin" "$@"\n' +
-  '    ;;\n' +
-  '  stop)\n' +
-  '    secure_rundir\n' +
-  '    for d in "$rundir"/create_ap.*.conf.*; do\n' +
-  '      [[ -d "$d" ]] && owned_by_root "$d" && owned_by_root "$d/pid" || continue\n' +
-  '      pid=$(cat "$d/pid" 2>/dev/null)\n' +
-  '      is_create_ap_pid "$pid" && "$bin" --stop "$pid" >/dev/null 2>&1\n' +
-  '    done\n' +
-  '    reap_stale_dnsmasq\n' +
-  '    exit 0\n' +
-  '    ;;\n' +
-  '  *)\n' +
-  '    exit 2\n' +
-  '    ;;\n' +
-  'esac\n'
+  'run_create_ap_root() {\n' +
+  '  exec </dev/null\n' +
+  '  [[ "${1:-}" == "create-ap-root" ]] && shift\n' +
+  '  case "${1:-}" in\n' +
+  '    start)\n' +
+  '      shift\n' +
+  '      secure_rundir\n' +
+  '      reap_stale_dnsmasq\n' +
+  '      exec "$bin" "$@"\n' +
+  '      ;;\n' +
+  '    stop)\n' +
+  '      secure_rundir\n' +
+  '      for d in "$rundir"/create_ap.*.conf.*; do\n' +
+  '        [[ -d "$d" ]] && owned_by_root "$d" && owned_by_root "$d/pid" || continue\n' +
+  '        pid=$(cat "$d/pid" 2>/dev/null)\n' +
+  '        is_create_ap_pid "$pid" && "$bin" --stop "$pid" >/dev/null 2>&1\n' +
+  '      done\n' +
+  '      reap_stale_dnsmasq\n' +
+  '      exit 0\n' +
+  '      ;;\n' +
+  '    *)\n' +
+  '      exit 2\n' +
+  '      ;;\n' +
+  '  esac\n' +
+  '}\n' +
+  'run_create_ap_root "$@"\n'
 
 var wiredQueryScript =
   ethDetectFunction +
@@ -958,7 +963,7 @@ var hotspotApplyScript =
   '\n' +
   'if [[ "$action" == "stop" ]] || [[ "$action" == "toggle" && "$is_running" == "true" ]]; then\n' +
   '  if [[ -n "$ap_pid" ]]; then\n' +
-  '    pkexec bash -c "$ap_helper" create-ap-root stop >/dev/null 2>&1 || true\n' +
+  '    printf "%s\\n" "$ap_helper" | pkexec bash -s create-ap-root stop >/dev/null 2>&1 || true\n' +
   '  fi\n' +
   '  nmcli con down id "$con" >/dev/null 2>&1 || true\n' +
   '  exit 0\n' +
@@ -1109,8 +1114,9 @@ var hotspotApplyScript =
   '    printf "ADDN_HOSTS=\\n"\n' +
   '    printf "DHCP_HOSTS=\\n"\n' +
   '  } > "$cap_conf"\n' +
-  '  # Only the path of the private config file crosses the pkexec argv boundary.\n' +
-  '  pkexec bash -c "$ap_helper" create-ap-root start --config "$cap_conf" > "$cap_log" 2>&1\n' +
+  '  # Pass the helper script on stdin (`bash -s`) so the multi-line script never\n' +
+  '  # enters pkexec argv (or Polkit prompt text); only the config path does.\n' +
+  '  printf "%s\\n" "$ap_helper" | pkexec bash -s create-ap-root start --config "$cap_conf" > "$cap_log" 2>&1\n' +
   '  pk_status=$?\n' +
   '  if [[ $pk_status -ne 0 ]] && grep -qi "not authorized" "$cap_log" 2>/dev/null; then\n' +
   '    echo "Hotspot start cancelled: polkit authorization denied or dismissed." >&2\n' +
@@ -1133,7 +1139,7 @@ var hotspotApplyScript =
   '          if [[ "$have_ip" == "true" && "$have_dhcp" == "true" ]]; then exit 0; fi\n' +
   '          sleep 0.5\n' +
   '        done\n' +
-  '        pkexec bash -c "$ap_helper" create-ap-root stop >/dev/null 2>&1 || true\n' +
+  '        printf "%s\\n" "$ap_helper" | pkexec bash -s create-ap-root stop >/dev/null 2>&1 || true\n' +
   '        save_log\n' +
   '        if [[ "$have_ip" != "true" ]]; then\n' +
   '          echo "Hotspot stopped: $viface lost its address ${gw}. Another network service (NetworkManager, iwd or systemd-networkd) is reconfiguring the access-point interface." >&2\n' +

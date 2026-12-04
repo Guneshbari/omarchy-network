@@ -7,6 +7,7 @@ import Quickshell.Wayland
 import Quickshell.Networking
 import qs.Ui
 import qs.Commons
+import qs.Commons as Commons
 import "Model.js" as Model
 
 Panel {
@@ -499,8 +500,8 @@ Panel {
   // `selectedIndex`). Mouse hover and keyboard nav both mutate this state
   // at the root; items never read containsMouse for visuals. See
   // CursorSurface for the shared chrome shared by rows and pills.
-  readonly property color hoverFill: bar ? Style.hoverFillFor(bar.foreground, Color.accent) : "transparent"
-  readonly property color selectedFill: bar ? Style.selectedFillFor(bar.foreground, Color.accent) : "transparent"
+  readonly property color hoverFill: bar ? Style.hoverFillFor(bar.foreground, Commons.Color.accent) : "transparent"
+  readonly property color selectedFill: bar ? Style.selectedFillFor(bar.foreground, Commons.Color.accent) : "transparent"
 
   // scannerEnabled lives on the shared WifiDevice, which has no reference
   // counting, and a bar widget is instantiated once per monitor. Tracking the
@@ -2163,7 +2164,7 @@ Panel {
             tooltipText: root.hotspotActive
               ? ((root.hotspotIsRepeater ? "Repeater Active (" : "Hotspot Active (") + root.hotspotClients + " connected) - Click to Stop")
               : (root.hotspotEthernetConnected ? "Start Wi-Fi Hotspot (shares Ethernet)" : (root.hotspotWifiConnected && root.hotspotHasCreateAp ? "Start Wi-Fi Repeater" : "Start Wi-Fi Hotspot"))
-            foreground: root.hotspotActive ? Color.accent : root.bar.foreground
+            foreground: root.hotspotActive ? Commons.Color.accent : root.bar.foreground
             fontFamily: root.bar.fontFamily
             iconSize: Style.font.subtitle * 1.5
             horizontalPadding: Style.space(5)
@@ -2635,8 +2636,8 @@ Panel {
               id: hotspotBadge
               anchors.verticalCenter: parent.verticalCenter
               radius: height / 2
-              color: root.hotspotActive ? Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.2) : Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.08)
-              border.color: root.hotspotActive ? Color.accent : "transparent"
+              color: root.hotspotActive ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.2) : Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.08)
+              border.color: root.hotspotActive ? Commons.Color.accent : "transparent"
               border.width: 1
               implicitWidth: hotspotBadgeText.implicitWidth + Style.space(12)
               implicitHeight: hotspotBadgeText.implicitHeight + Style.space(4)
@@ -2648,7 +2649,7 @@ Panel {
                 text: root.hotspotActive
                   ? (root.hotspotClients > 0 ? "ACTIVE (" + root.hotspotClients + ")" : "ACTIVE")
                   : "INACTIVE"
-                color: root.hotspotActive ? Color.accent : Qt.darker(root.bar.foreground, 1.4)
+                color: root.hotspotActive ? Commons.Color.accent : Qt.darker(root.bar.foreground, 1.4)
                 font.family: root.bar.fontFamily
                 font.pixelSize: Style.font.caption
                 font.bold: true
@@ -2660,8 +2661,8 @@ Panel {
               visible: root.hotspotActive && root.hotspotIsRepeater
               anchors.verticalCenter: parent.verticalCenter
               radius: height / 2
-              color: Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.15)
-              border.color: Color.accent
+              color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.15)
+              border.color: Commons.Color.accent
               border.width: 1
               implicitWidth: hotspotRepeaterBadgeText.implicitWidth + Style.space(10)
               implicitHeight: hotspotRepeaterBadgeText.implicitHeight + Style.space(4)
@@ -2671,7 +2672,7 @@ Panel {
                 id: hotspotRepeaterBadgeText
                 anchors.centerIn: parent
                 text: "󰤨 REPEATER"
-                color: Color.accent
+                color: Commons.Color.accent
                 font.family: root.bar.fontFamily
                 font.pixelSize: Style.font.caption
                 font.bold: true
@@ -2760,7 +2761,7 @@ Panel {
           visible: root.hotspotInsecurePackage
           textFormat: Text.PlainText
           text: "󰀪 The linux-wifi-hotspot package is installed. Its Polkit rule lets any local user run root commands without a password. Remove it: sudo pacman -Rns linux-wifi-hotspot (this plugin only needs create_ap)"
-          color: Color.urgent
+          color: Commons.Color.urgent
           font.family: root.bar.fontFamily
           font.pixelSize: Style.font.caption
           wrapMode: Text.WordWrap
@@ -2771,7 +2772,7 @@ Panel {
         Text {
           textFormat: Text.PlainText
           text: root.hotspotStatusMsg
-          color: root.hotspotStatusIsError ? Color.urgent : Color.accent
+          color: root.hotspotStatusIsError ? Commons.Color.urgent : Commons.Color.accent
           font.family: root.bar.fontFamily
           font.pixelSize: Style.font.caption
           wrapMode: Text.WordWrap
@@ -2965,7 +2966,7 @@ Panel {
                 textFormat: Text.PlainText
                 visible: root.hotspotClients > 0
                 text: root.hotspotClients === 1 ? "1 device" : (root.hotspotClients + " devices")
-                color: Color.accent
+                color: Commons.Color.accent
                 font.family: root.bar.fontFamily
                 font.pixelSize: Style.font.caption
                 font.bold: true
@@ -3042,7 +3043,7 @@ Panel {
                       }
                       return "󰛇"
                     }
-                    color: Color.accent
+                    color: Commons.Color.accent
                     font.family: root.bar.fontFamily
                     font.pixelSize: Style.font.subtitle
                     Layout.alignment: Qt.AlignVCenter
@@ -3094,7 +3095,7 @@ Panel {
                           if (s >= -75) return "󰤢"
                           return "󰤟"
                         }
-                        color: Color.accent
+                        color: Commons.Color.accent
                         font.family: root.bar.fontFamily
                         font.pixelSize: Style.font.caption
                       }
@@ -3158,7 +3159,7 @@ Panel {
               background: Rectangle {
                 radius: Style.cornerRadius
                 color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.08)
-                border.color: hotspotSsidField.activeFocus ? Color.accent : Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.2)
+                border.color: hotspotSsidField.activeFocus ? Commons.Color.accent : Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.2)
                 border.width: 1
               }
               onTextChanged: root.hotspotDraftSsid = text
@@ -3205,7 +3206,7 @@ Panel {
               background: Rectangle {
                 radius: Style.cornerRadius
                 color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.08)
-                border.color: hotspotPasswordField.activeFocus ? Color.accent : Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.2)
+                border.color: hotspotPasswordField.activeFocus ? Commons.Color.accent : Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.2)
                 border.width: 1
               }
               onTextChanged: root.hotspotDraftPassword = text
@@ -3288,7 +3289,7 @@ Panel {
             Text {
               textFormat: Text.PlainText
               text: "󰤨"
-              color: Color.accent
+              color: Commons.Color.accent
               font.family: root.bar.fontFamily
               font.pixelSize: Style.font.caption
               anchors.verticalCenter: parent.verticalCenter
@@ -4197,7 +4198,7 @@ Panel {
         anchors.verticalCenter: parent.verticalCenter
         height: Style.spacing.controlHeight
         color: Style.normalFillFor(root.bar.foreground)
-        borderSpec: Border.controlSpec("normal", root.bar.foreground, Color.accent)
+        borderSpec: Border.controlSpec("normal", root.bar.foreground, Commons.Color.accent)
         radius: Style.cornerRadius
 
         Text {
@@ -4436,7 +4437,7 @@ Panel {
             Text {
               textFormat: Text.PlainText
               text: root.hotspotPasswordCopied ? "󰄬 Copied!" : "󰆏 Copy"
-              color: root.hotspotPasswordCopied ? Color.accent : Qt.rgba(1, 1, 1, 0.75)
+              color: root.hotspotPasswordCopied ? Commons.Color.accent : Qt.rgba(1, 1, 1, 0.75)
               font.family: Style.font.family
               font.pixelSize: Style.font.bodySmall
               font.bold: root.hotspotPasswordCopied
