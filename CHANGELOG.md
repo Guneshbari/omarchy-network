@@ -33,6 +33,16 @@ This release consolidates security and compatibility improvements introduced sin
 - Remove the unused `headerHasDisconnect` property from `Panel.qml`.
 - Consolidate redundant `nmcli`, Polkit, `grep`, and `awk` subprocess operations in `Model.js`.
 
+### Omarchy 4.6 Integration & Runtime Corrections
+
+- Migrate plugin IPC endpoints to Omarchy's coordinated `ShellIpc` mechanism for both the current `community.network` target and the legacy `omarchy.network` compatibility target.
+- Adopt the lazy panel-content lifecycle: key focus, content sizing, and connection-status animation now resolve through `panel.loadedContent` rather than assuming eagerly instantiated panel children.
+- Add null-safe theme fallbacks so panel content can be inspected or instantiated without a Bar host, and remove direct unguarded references to Bar foreground, font-family, and urgent-color properties.
+- Gate wired configuration controls and keyboard navigation on detected Ethernet hardware; clear stale wired device/profile identity when the query reports no active device.
+- Make secret-bearing process stdin opt-in per invocation. Enable stdin only when credentials are queued, write once when the process starts, then close stdin and clear secret state on completion.
+- Add regression assertions for lazy panel architecture, ShellIpc targets, null-safe theming, helper-plugin routing, native hotspot password fields, wired hardware gating, and secret stdin lifecycle.
+- Add `omarchy.clonedFrom: omarchy.network` to the manifest while preserving the marketplace plugin ID `community.network` and version `1.3.0`.
+
 ### Tooling, CI & Testing
 
 - Strengthen `scripts/validate.sh` with:
