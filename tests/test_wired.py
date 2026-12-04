@@ -362,6 +362,46 @@ class WiredScriptTests(unittest.TestCase):
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("Failed to activate wired connection", res.stderr)
 
+    def test_wired_apply_fails_safely_on_stale_or_invalid_uuid(self):
+        with MockSandbox() as sb:
+            add_fake_nic(sb, "enp3s0", physical=True, operstate="up")
+            u_other = "12121212-3434-4567-89ab-cccccccccccc"
+            u_stale = "deadbeef-0000-4000-8000-000000000000"
+            self._setup_sandbox(
+                sb,
+                {
+                    "connections": [
+                        {
+                            "uuid": u_other,
+                            "id": "Wired connection 1",
+                            "type": "802-3-ethernet",
+                            "ipv4_method": "auto",
+                            "ipv4_addresses": "",
+                            "active": False,
+                        }
+                    ]
+                },
+            )
+            stale_res = sb.run_bash_script(
+                MODEL["wiredApplyScript"],
+                args=["Wired connection 1", "manual", "192.0.2.50/24", "", "", u_stale],
+            )
+            self.assertNotEqual(stale_res.returncode, 0)
+            self.assertIn("no longer exists", stale_res.stderr)
+
+            bad_res = sb.run_bash_script(
+                MODEL["wiredApplyScript"],
+                args=["Wired connection 1", "manual", "192.0.2.50/24", "", "", "not-a-uuid"],
+            )
+            self.assertNotEqual(bad_res.returncode, 0)
+            self.assertIn("Invalid wired connection UUID", bad_res.stderr)
+
+            # Confirm the other same-named profile was never touched.
+            st = sb.read_state()
+            self.assertEqual(len(st["connections"]), 1)
+            self.assertEqual(st["connections"][0]["uuid"], u_other)
+            self.assertEqual(st["connections"][0]["ipv4_method"], "auto")
+
 
 if __name__ == "__main__":
     unittest.main()

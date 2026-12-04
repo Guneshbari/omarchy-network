@@ -515,6 +515,56 @@ class HotspotAndEnterpriseTests(unittest.TestCase):
             self.assertEqual(len(lines), 8)
             self.assertTrue(all(len(ln) == 8 and set(ln) <= {"0", "1"} for ln in lines))
 
+    def test_hotspot_apply_and_qr_fail_safely_on_stale_uuid_without_fallback(self):
+        with MockSandbox() as sb:
+            u_other_ap = "33333333-3333-4333-8333-333333333333"
+            u_stale = "deadbeef-1111-4111-8111-111111111111"
+            self._install_common_mocks(
+                sb,
+                {
+                    "devices": [("wlan0", "wifi", "disconnected")],
+                    "connections": [
+                        {
+                            "uuid": u_other_ap,
+                            "id": "Hotspot",
+                            "type": "802-11-wireless",
+                            "mode": "ap",
+                            "ssid": "DoNotTouch",
+                            "psk": "KeepOriginal99",
+                            "active": False,
+                        }
+                    ],
+                },
+            )
+            stale_apply = sb.run_bash_script(
+                MODEL["hotspotApplyScript"],
+                args=["save", "Hotspot", "Hijack", "bg", u_stale],
+                stdin_text="NewPassword123\n",
+            )
+            self.assertNotEqual(stale_apply.returncode, 0)
+            self.assertIn("no longer exists", stale_apply.stderr)
+
+            bad_apply = sb.run_bash_script(
+                MODEL["hotspotApplyScript"],
+                args=["save", "Hotspot", "Hijack", "bg", "invalid-uuid"],
+                stdin_text="NewPassword123\n",
+            )
+            self.assertNotEqual(bad_apply.returncode, 0)
+            self.assertIn("Invalid hotspot profile UUID", bad_apply.stderr)
+
+            stale_qr = sb.run_bash_script(
+                MODEL["hotspotQrScript"],
+                args=["", u_stale],
+                stdin_text="\n",
+            )
+            self.assertNotEqual(stale_qr.returncode, 0)
+            self.assertIn("no longer exists", stale_qr.stderr)
+
+            st = sb.read_state()
+            self.assertEqual(len(st["connections"]), 1)
+            self.assertEqual(st["connections"][0]["ssid"], "DoNotTouch")
+            self.assertEqual(st["connections"][0]["psk"], "KeepOriginal99")
+
     def test_enterprise_connect_enforces_domain_and_hides_credentials_from_argv(self):
         with MockSandbox() as sb:
             u_new = "66666666-7777-4888-8999-aaaaaaaaaaaa"

@@ -25,8 +25,8 @@
 
 ## 2. Remediations Implemented on `release/v1.3.0`
 
-1. **Duplicate Profile Disambiguation & Error Propagation (`Model.js`, `Panel.qml`)**:
-   - Threaded explicit RFC 4122 UUIDs across `wiredQueryScript`, `wiredApplyScript`, `hotspotQueryScript`, `hotspotApplyScript`, `hotspotQrScript`, and `Panel.qml` (`wiredConnectionUuid`, `hotspotUuid`), validating profile type (`ethernet`) and wireless mode (`ap`) before mutating or activating.
+1. **Duplicate Profile Disambiguation, Stale-UUID Fail-Safe & Error Propagation (`Model.js`, `Panel.qml`)**:
+   - Threaded explicit RFC 4122 UUIDs across `wiredQueryScript`, `wiredApplyScript`, `hotspotQueryScript`, `hotspotApplyScript`, `hotspotQrScript`, and `Panel.qml` (`wiredConnectionUuid`, `hotspotUuid`), validating profile type (`ethernet`) and wireless mode (`ap`) before mutating or activating, and failing safely when a previously supplied UUID becomes stale or invalid instead of falling back to name lookup.
    - Removed silent `|| true` failure swallowing on `wiredApplyScript` activation and `hotspotApplyScript` profile updates, `con down`, and Polkit `create-ap-root stop`.
 2. **QR Quote Escaping Fix (`Model.js`)**:
    - Fixed bash parameter expansion in `escape_wifi_qr` (`hotspotQrScript`) so `"` characters in SSIDs or passphrases are escaped cleanly in `WIFI:T:WPA;...;;` QR payloads.

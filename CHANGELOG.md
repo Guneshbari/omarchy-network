@@ -20,7 +20,7 @@ This minor release prepares `community.network` for Omarchy Plugin Marketplace u
 
 ### Reliability & UI
 - Organize panel into compact `Wi-Fi`, `Hotspot`, and `Wired` tabs with a persistent common `DNS PROVIDER` selector across Wi-Fi and Wired modes.
-- Disambiguate duplicate profile names in `wiredQueryScript`, `wiredApplyScript`, `hotspotQueryScript`, `hotspotApplyScript`, and `hotspotQrScript` using explicit RFC 4122 UUIDs (`uuidgen`) and profile type/mode checks.
+- Disambiguate duplicate profile names in `wiredQueryScript`, `wiredApplyScript`, `hotspotQueryScript`, `hotspotApplyScript`, and `hotspotQrScript` using explicit RFC 4122 UUIDs (`uuidgen`) and profile type/mode checks, and fail safely when a previously supplied UUID is stale or invalid instead of falling back to name lookup.
 - Propagate errors cleanly instead of swallowing activation, profile-modify, `con down`, and Polkit `stop` failures with `|| true`.
 - Fix `clipboardProc` stdin EOF completion (`stdinEnabled = false` after write) and guard against overlapping clipboard copies.
 - Enforce explicit `timeout 10s` bounds on `wiredProc` and `hotspotProc` background queries.

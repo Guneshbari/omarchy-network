@@ -637,14 +637,13 @@ var wiredApplyScript =
   'if [[ -n "$dev" && ! "$dev" =~ ^[a-zA-Z0-9_.-]+$ ]]; then dev=""; fi\n' +
   '\n' +
   'uuid=""\n' +
-  'if [[ "$req_uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then\n' +
-  '  if nmcli connection show uuid "$req_uuid" >/dev/null 2>&1; then\n' +
-  '    ctype=$(nmcli -g connection.type connection show uuid "$req_uuid" 2>/dev/null)\n' +
-  '    [[ "$ctype" == "802-3-ethernet" || "$ctype" == "ethernet" ]] || fail "Selected profile is not an Ethernet connection"\n' +
-  '    uuid="$req_uuid"\n' +
-  '  fi\n' +
-  'fi\n' +
-  'if [[ -z "$uuid" ]]; then\n' +
+  'if [[ -n "$req_uuid" ]]; then\n' +
+  '  [[ "$req_uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] || fail "Invalid wired connection UUID"\n' +
+  '  nmcli connection show uuid "$req_uuid" >/dev/null 2>&1 || fail "Selected wired profile no longer exists; refresh and try again"\n' +
+  '  ctype=$(nmcli -g connection.type connection show uuid "$req_uuid" 2>/dev/null)\n' +
+  '  [[ "$ctype" == "802-3-ethernet" || "$ctype" == "ethernet" ]] || fail "Selected profile is not an Ethernet connection"\n' +
+  '  uuid="$req_uuid"\n' +
+  'else\n' +
   '  while IFS= read -r cand_uuid; do\n' +
   '    [[ -n "$cand_uuid" ]] || continue\n' +
   '    if [[ "$(nmcli -g connection.id connection show uuid "$cand_uuid" 2>/dev/null)" == "$con" ]]; then\n' +
@@ -921,17 +920,22 @@ var hotspotApplyScript =
   'if [[ -n "$dev" && ! "$dev" =~ ^[a-zA-Z0-9_.-]+$ ]]; then dev=""; fi\n' +
   '\n' +
   'con_uuid=""\n' +
-  'if [[ "$req_uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then\n' +
-  '  if nmcli connection show uuid "$req_uuid" >/dev/null 2>&1; then\n' +
-  '    mode=$(nmcli -g 802-11-wireless.mode connection show uuid "$req_uuid" 2>/dev/null)\n' +
-  '    if [[ "$mode" != "ap" ]]; then\n' +
-  '      echo "Selected profile is not an AP hotspot profile" >&2\n' +
-  '      exit 1\n' +
-  '    fi\n' +
-  '    con_uuid="$req_uuid"\n' +
+  'if [[ -n "$req_uuid" ]]; then\n' +
+  '  if [[ ! "$req_uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then\n' +
+  '    echo "Invalid hotspot profile UUID" >&2\n' +
+  '    exit 1\n' +
   '  fi\n' +
-  'fi\n' +
-  'if [[ -z "$con_uuid" ]]; then\n' +
+  '  if ! nmcli connection show uuid "$req_uuid" >/dev/null 2>&1; then\n' +
+  '    echo "Selected hotspot profile no longer exists; refresh and try again" >&2\n' +
+  '    exit 1\n' +
+  '  fi\n' +
+  '  mode=$(nmcli -g 802-11-wireless.mode connection show uuid "$req_uuid" 2>/dev/null)\n' +
+  '  if [[ "$mode" != "ap" ]]; then\n' +
+  '    echo "Selected profile is not an AP hotspot profile" >&2\n' +
+  '    exit 1\n' +
+  '  fi\n' +
+  '  con_uuid="$req_uuid"\n' +
+  'else\n' +
   '  for u in $(nmcli -t -f UUID,TYPE con show 2>/dev/null | awk -F: \'$2=="802-11-wireless"{print $1}\'); do\n' +
   '    mode=$(nmcli -g 802-11-wireless.mode con show uuid "$u" 2>/dev/null)\n' +
   '    if [[ "$mode" == "ap" ]]; then\n' +
@@ -1294,10 +1298,12 @@ var hotspotQrScript =
   'if ! command -v qrencode >/dev/null 2>&1; then echo "qrencode is not installed" >&2; exit 1; fi; ' +
   'if [[ -z "$ssid" || -z "$pwd" ]]; then ' +
   '  con_uuid=""; ' +
-  '  if [[ "$req_uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then ' +
-  '    if [[ "$(nmcli -g 802-11-wireless.mode con show uuid "$req_uuid" 2>/dev/null)" == "ap" ]]; then con_uuid="$req_uuid"; fi; ' +
-  '  fi; ' +
-  '  if [[ -z "$con_uuid" ]]; then ' +
+  '  if [[ -n "$req_uuid" ]]; then ' +
+  '    if [[ ! "$req_uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then echo "Invalid hotspot profile UUID" >&2; exit 1; fi; ' +
+  '    if ! nmcli connection show uuid "$req_uuid" >/dev/null 2>&1; then echo "Selected hotspot profile no longer exists" >&2; exit 1; fi; ' +
+  '    if [[ "$(nmcli -g 802-11-wireless.mode con show uuid "$req_uuid" 2>/dev/null)" != "ap" ]]; then echo "Selected profile is not an AP hotspot profile" >&2; exit 1; fi; ' +
+  '    con_uuid="$req_uuid"; ' +
+  '  else ' +
   '    for u in $(nmcli -t -f UUID,TYPE con show 2>/dev/null | awk -F: \'$2=="802-11-wireless"{print $1}\'); do ' +
   '      mode=$(nmcli -g 802-11-wireless.mode con show uuid "$u" 2>/dev/null); ' +
   '      if [[ "$mode" == "ap" ]]; then con_uuid="$u"; break; fi; ' +
