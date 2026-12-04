@@ -11,7 +11,7 @@
 - **Release tag target commit**: `a438b135dfb7adc3f992120e1ab586c64de3a28b`
 - **Readiness-report update commit**: Recorded in Git history; branch CI is triggered for this documentation-only update
 - **Manifest version**: `1.3.0`
-- **Remote `v1.3.0` tag**: Absent at verification time; tag creation is intentionally deferred until documentation is final and CI passes on the final commit.
+- **Remote `v1.3.0` tag**: Present; annotated tag object `5694a33be45e105777a0fccd742040b61d93ed16`, peeled target `a438b135dfb7adc3f992120e1ab586c64de3a28b`.
 - **GitHub Release**: Not published
 - **Marketplace verification issue**: Not submitted
 - **Scope exclusion**: PR #3 / WireGuard / VPN support is intentionally excluded from `v1.3.0`.
