@@ -566,24 +566,25 @@ var wiredQueryScript =
   'fi\n' +
   'if [[ -z "$con" && -n "$dev" ]]; then con="Wired connection 1"; fi\n' +
   'if [[ -n "$con" ]]; then\n' +
-  '  if nmcli connection show id "$con" >/dev/null 2>&1; then\n' +
-  '    method=$(nmcli -g ipv4.method connection show id "$con" 2>/dev/null || echo "auto")\n' +
-  '    addr=$(nmcli -g ipv4.addresses connection show id "$con" 2>/dev/null || echo "")\n' +
-  '    gw=$(nmcli -g ipv4.gateway connection show id "$con" 2>/dev/null || echo "")\n' +
-  '    dns=$(nmcli -g ipv4.dns connection show id "$con" 2>/dev/null || echo "")\n' +
-  '  else\n' +
-  '    method="auto"; addr=""; gw=""; dns=""\n' +
+  '  method="auto"; addr=""; gw=""; dns=""\n' +
+  '  if [[ -n "$con_uuid" ]] && nmcli connection show uuid "$con_uuid" >/dev/null 2>&1; then\n' +
+  '    mapfile -t _fields < <(nmcli -g ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns connection show uuid "$con_uuid" 2>/dev/null)\n' +
+  '    method="${_fields[0]:-auto}"\n' +
+  '    addr="${_fields[1]:-}"\n' +
+  '    gw="${_fields[2]:-}"\n' +
+  '    dns="${_fields[3]:-}"\n' +
   '  fi\n' +
-  '  jq -nc --arg con "$con" --arg dev "${dev:-}" --arg method "${method:-auto}" --arg addr "${addr:-}" --arg gw "${gw:-}" --arg dns "${dns:-}" \\\n' +
-  '    \'{name: $con, device: $dev, method: $method, addresses: $addr, gateway: $gw, dns: $dns}\'\n' +
+  '  jq -nc --arg uuid "${con_uuid:-}" --arg con "$con" --arg dev "${dev:-}" --arg method "${method:-auto}" --arg addr "${addr:-}" --arg gw "${gw:-}" --arg dns "${dns:-}" \\\n' +
+  '    \'{uuid: $uuid, name: $con, device: $dev, method: $method, addresses: $addr, gateway: $gw, dns: $dns}\'\n' +
   'else\n' +
   '  echo "{}"\n' +
   'fi\n'
 
 var wiredApplyScript =
   ethDetectFunction +
-  'con="$1"; method="$2"; addr="$3"; gw="$4"; dns="$5"\n' +
+  'con="$1"; method="$2"; addr="$3"; gw="$4"; dns="$5"; req_uuid="${6:-}"\n' +
   'con=$(printf "%s" "$con" | tr -d "\\r\\n")\n' +
+  'req_uuid=$(printf "%s" "$req_uuid" | tr -d "\\r\\n")\n' +
   'if [[ -z "$con" || "$con" == -* ]]; then con="Wired connection 1"; fi\n' +
   'if [[ "$method" != "manual" ]]; then method="auto"; fi\n' +
   'validate_ipv4() {\n' +
@@ -635,22 +636,45 @@ var wiredApplyScript =
   'if [[ -z "$dev" ]]; then dev=$(first_eth); fi\n' +
   'if [[ -n "$dev" && ! "$dev" =~ ^[a-zA-Z0-9_.-]+$ ]]; then dev=""; fi\n' +
   '\n' +
-  'if ! nmcli connection show id "$con" >/dev/null 2>&1; then\n' +
-  '  if ! nm_out=$(nmcli connection add type ethernet con-name "$con" ${dev:+ifname "$dev"} 2>&1); then\n' +
+  'uuid=""\n' +
+  'if [[ "$req_uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then\n' +
+  '  if nmcli connection show uuid "$req_uuid" >/dev/null 2>&1; then\n' +
+  '    ctype=$(nmcli -g connection.type connection show uuid "$req_uuid" 2>/dev/null)\n' +
+  '    [[ "$ctype" == "802-3-ethernet" || "$ctype" == "ethernet" ]] || fail "Selected profile is not an Ethernet connection"\n' +
+  '    uuid="$req_uuid"\n' +
+  '  fi\n' +
+  'fi\n' +
+  'if [[ -z "$uuid" ]]; then\n' +
+  '  while IFS= read -r cand_uuid; do\n' +
+  '    [[ -n "$cand_uuid" ]] || continue\n' +
+  '    if [[ "$(nmcli -g connection.id connection show uuid "$cand_uuid" 2>/dev/null)" == "$con" ]]; then\n' +
+  '      uuid="$cand_uuid"\n' +
+  '      break\n' +
+  '    fi\n' +
+  '  done < <(nmcli -t -f UUID,TYPE connection show 2>/dev/null | awk -F: \'$2 == "802-3-ethernet" || $2 == "ethernet" { print $1 }\')\n' +
+  'fi\n' +
+  'if [[ -z "$uuid" ]]; then\n' +
+  '  new_uuid=$(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid 2>/dev/null || true)\n' +
+  '  if ! nm_out=$(nmcli connection add type ethernet con-name "$con" ${new_uuid:+connection.uuid "$new_uuid"} ${dev:+ifname "$dev"} 2>&1); then\n' +
   '    err=$(nm_error "$nm_out")\n' +
   '    fail "Failed to create wired connection: ${err:-$nm_out}"\n' +
   '  fi\n' +
+  '  uuid="$new_uuid"\n' +
+  '  if [[ -z "$uuid" ]]; then\n' +
+  '    uuid=$(nmcli -g connection.uuid connection show id "$con" 2>/dev/null | head -n 1)\n' +
+  '  fi\n' +
   'fi\n' +
-  'uuid=$(nmcli -g connection.uuid connection show id "$con" 2>/dev/null | head -n 1)\n' +
   '[[ -n "$uuid" ]] || fail "Failed to find wired connection: $con"\n' +
   '\n' +
   'if [[ "$method" == "manual" ]]; then\n' +
   '  if ! nm_out=$(nmcli connection modify uuid "$uuid" ipv4.method manual ipv4.addresses "$addr" ipv4.gateway "${gw:-}" ipv4.dns "${dns:-}" 2>&1); then\n' +
-  '    fail "Failed to update wired connection: $(nm_error "$nm_out")"\n' +
+  '    err=$(nm_error "$nm_out")\n' +
+  '    fail "Failed to update wired connection: ${err:-$nm_out}"\n' +
   '  fi\n' +
   'else\n' +
   '  if ! nm_out=$(nmcli connection modify uuid "$uuid" ipv4.method auto ipv4.addresses "" ipv4.gateway "" ipv4.dns "" 2>&1); then\n' +
-  '    fail "Failed to update wired connection: $(nm_error "$nm_out")"\n' +
+  '    err=$(nm_error "$nm_out")\n' +
+  '    fail "Failed to update wired connection: ${err:-$nm_out}"\n' +
   '  fi\n' +
   'fi\n' +
   '\n' +
@@ -660,12 +684,18 @@ var wiredApplyScript =
   'if [[ -n "$act_dev" && "$act_dev" =~ ^[a-zA-Z0-9_.-]+$ ]]; then\n' +
   '  # Live profile: re-apply in place; a full re-activation is the last resort.\n' +
   '  if ! nmcli device reapply "$act_dev" >/dev/null 2>&1; then\n' +
-  '    nmcli connection up uuid "$uuid" ifname "$act_dev" >/dev/null 2>&1 || true\n' +
+  '    if ! nm_out=$(nmcli connection up uuid "$uuid" ifname "$act_dev" 2>&1); then\n' +
+  '      err=$(nm_error "$nm_out")\n' +
+  '      fail "Failed to activate wired connection: ${err:-$nm_out}"\n' +
+  '    fi\n' +
   '  fi\n' +
   'elif [[ -n "$dev" ]]; then\n' +
   '  st=$(nmcli -t -f DEVICE,STATE device status 2>/dev/null | awk -F: -v d="$dev" \'$1 == d { print $2; exit }\')\n' +
   '  if [[ "$st" == "disconnected" ]]; then\n' +
-  '    nmcli connection up uuid "$uuid" ifname "$dev" >/dev/null 2>&1 || true\n' +
+  '    if ! nm_out=$(nmcli connection up uuid "$uuid" ifname "$dev" 2>&1); then\n' +
+  '      err=$(nm_error "$nm_out")\n' +
+  '      fail "Failed to activate wired connection: ${err:-$nm_out}"\n' +
+  '    fi\n' +
   '  fi\n' +
   'fi\n' +
   'exit 0\n'
@@ -678,9 +708,9 @@ var hotspotQueryScript =
   'has_create_ap="false"; ' +
   'if [[ -f /usr/local/bin/create_ap && ! -L /usr/local/bin/create_ap ]] && grep -q -F "/run/create_ap/create_ap." /usr/local/bin/create_ap 2>/dev/null; then has_create_ap="true"; fi; ' +
   'insecure_pkg="false"; ' +
-  'for pf in /usr/share/polkit-1/actions/*.policy; do ' +
-  '  [[ -f "$pf" ]] || continue; ' +
-  '  if grep -q -E "org\\.opensuse\\.policykit\\.(wihotspot-gui|create-ap)" "$pf" 2>/dev/null && grep -q "<allow_active>yes" "$pf" 2>/dev/null; then insecure_pkg="true"; fi; ' +
+  'shopt -s nullglob; ' +
+  'for pf in $(grep -lZE "org\\.opensuse\\.policykit\\.(wihotspot-gui|create-ap)" /usr/share/polkit-1/actions/*.policy 2>/dev/null | tr "\\0" "\\n"); do ' +
+  '  if grep -q "<allow_active>yes" "$pf" 2>/dev/null; then insecure_pkg="true"; break; fi; ' +
   'done; ' +
   'eth_dev=$(detect_eth); ' +
   'eth_connected="false"; ' +
@@ -721,18 +751,18 @@ var hotspotQueryScript =
   '    fi; ' +
   '  fi; ' +
   'done; ' +
-  'con=""; ' +
+  'con=""; con_uuid=""; ' +
   'for uuid in $(nmcli -t -f UUID,TYPE con show 2>/dev/null | awk -F: \'$2=="802-11-wireless"{print $1}\'); do ' +
-  '  mode=$(nmcli -g 802-11-wireless.mode con show "$uuid" 2>/dev/null); ' +
-  '  if [[ "$mode" == "ap" ]]; then con=$(nmcli -g connection.id con show "$uuid" 2>/dev/null); break; fi; ' +
+  '  mode=$(nmcli -g 802-11-wireless.mode con show uuid "$uuid" 2>/dev/null); ' +
+  '  if [[ "$mode" == "ap" ]]; then con_uuid="$uuid"; con=$(nmcli -g connection.id con show uuid "$uuid" 2>/dev/null); break; fi; ' +
   'done; ' +
   'if [[ -z "$con" ]]; then con="Hotspot"; fi; ' +
   'nm_active="false"; nm_ssid=""; nm_pwd=""; nm_band=""; ' +
-  'if nmcli connection show id "$con" >/dev/null 2>&1; then ' +
-  '  nm_ssid=$(nmcli -s -g 802-11-wireless.ssid connection show id "$con" 2>/dev/null); ' +
-  '  nm_pwd=$(nmcli -s -g 802-11-wireless-security.psk connection show id "$con" 2>/dev/null); ' +
-  '  nm_band=$(nmcli -s -g 802-11-wireless.band connection show id "$con" 2>/dev/null); ' +
-  '  if nmcli -t -f NAME,ACTIVE connection show 2>/dev/null | grep -q -F -x "${con}:yes"; then nm_active="true"; fi; ' +
+  'if [[ -n "$con_uuid" ]] && nmcli connection show uuid "$con_uuid" >/dev/null 2>&1; then ' +
+  '  nm_ssid=$(nmcli -s -g 802-11-wireless.ssid connection show uuid "$con_uuid" 2>/dev/null); ' +
+  '  nm_pwd=$(nmcli -s -g 802-11-wireless-security.psk connection show uuid "$con_uuid" 2>/dev/null); ' +
+  '  nm_band=$(nmcli -s -g 802-11-wireless.band connection show uuid "$con_uuid" 2>/dev/null); ' +
+  '  if nmcli -t -f UUID,ACTIVE connection show 2>/dev/null | grep -q -F -x "${con_uuid}:yes"; then nm_active="true"; fi; ' +
   'fi; ' +
   'ap_iface=""; ' +
   'if [[ "$cap_running" == "true" ]]; then ' +
@@ -750,23 +780,33 @@ var hotspotQueryScript =
   '  f="$d/dnsmasq.leases"\n' +
   '  [[ -f "$f" && ! -L "$f" && "$(stat -c %u "$f" 2>/dev/null)" == 0 ]] || continue\n' +
   '  [[ "$f" =~ ^/run/create_ap/create_ap\\.[A-Za-z0-9_.-]+\\.conf\\.[A-Za-z0-9]+/dnsmasq\\.leases$ ]] || continue\n' +
-  '  lease_files="$lease_files $f"\n' +
+  '  lease_files="${lease_files}${f}\n"\n' +
   'done\n' +
+  'for f in /var/lib/NetworkManager/dnsmasq-*.leases; do\n' +
+  '  [[ -f "$f" && ! -L "$f" ]] || continue\n' +
+  '  [[ "$f" =~ ^/var/lib/NetworkManager/dnsmasq-[A-Za-z0-9_.:-]+\\.leases$ ]] || continue\n' +
+  '  lease_files="${lease_files}${f}\n"\n' +
+  'done\n' +
+  'shopt -u nullglob; ' +
   'client_json="[]"; ' +
   'if [[ "$active" == "true" ]]; then ' +
   '  client_json=$(awk -v iface="${ap_iface:-}" -v leasefiles="$lease_files" \'' +
   'BEGIN {' +
-  '  cmd = "cat " leasefiles " /var/lib/NetworkManager/dnsmasq-*.leases 2>/dev/null";' +
-  '  while ((cmd | getline line) > 0) {' +
-  '    n = split(line, f);' +
-  '    if (n >= 3 && f[2] ~ /^([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}$/) {' +
-  '      m = toupper(f[2]);' +
-  '      seen[m] = 1;' +
-  '      if (f[3] ~ /^[0-9.]+$/) client_ip[m] = f[3];' +
-  '      if (n >= 4 && length(f[4]) <= 63 && f[4] ~ /^[A-Za-z0-9._-]+$/) client_host[m] = f[4];' +
+  '  n_lf = split(leasefiles, lf_arr, "\\n");' +
+  '  for (li = 1; li <= n_lf; li++) {' +
+  '    lf = lf_arr[li];' +
+  '    if (lf == "") continue;' +
+  '    while ((getline line < lf) > 0) {' +
+  '      n = split(line, f);' +
+  '      if (n >= 3 && f[2] ~ /^([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}$/) {' +
+  '        m = toupper(f[2]);' +
+  '        seen[m] = 1;' +
+  '        if (f[3] ~ /^[0-9.]+$/) client_ip[m] = f[3];' +
+  '        if (n >= 4 && length(f[4]) <= 63 && f[4] ~ /^[A-Za-z0-9._-]+$/) client_host[m] = f[4];' +
+  '      }' +
   '    }' +
+  '    close(lf);' +
   '  }' +
-  '  close(cmd);' +
   '  while ((getline line < "/proc/net/arp") > 0) {' +
   '    split(line, f);' +
   '    if (f[4] ~ /^([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}$/) {' +
@@ -856,8 +896,8 @@ var hotspotQueryScript =
   '  if [[ -z "$client_json" || "$client_json" != "["*"]" ]]; then client_json="[]"; fi; ' +
   'fi; ' +
   'clients=$(echo "$client_json" | jq "length" 2>/dev/null || echo 0); ' +
-  'printf "%s" "${pwd:-}" | jq -Rs --arg con "$con" --arg ssid "${ssid:-Omarchy-Hotspot}" --arg band "${band:-bg}" --argjson active "$active" --arg dev "${dev:-}" --argjson clients "${clients:-0}" --argjson clientList "$client_json" --argjson hasAp "$has_ap" --argjson isRepeater "$is_repeater" --argjson hasCreateAp "$has_create_ap" --argjson insecureWihotspot "$insecure_pkg" --argjson wifiConnected "$wifi_connected" --arg connectedBand "$connected_band" --argjson ethernetConnected "$eth_connected" --argjson repeaterCapable "$repeater_capable" ' +
-  '  \'{"name": $con, "ssid": $ssid, "password": ., "band": $band, "active": $active, "device": $dev, "clients": $clients, "clientList": $clientList, "hasAp": $hasAp, "isRepeater": $isRepeater, "hasCreateAp": $hasCreateAp, "insecureWihotspot": $insecureWihotspot, "wifiConnected": $wifiConnected, "connectedBand": $connectedBand, "ethernetConnected": $ethernetConnected, "repeaterCapable": $repeaterCapable}\''
+  'printf "%s" "${pwd:-}" | jq -Rs --arg uuid "${con_uuid:-}" --arg con "$con" --arg ssid "${ssid:-Omarchy-Hotspot}" --arg band "${band:-bg}" --argjson active "$active" --arg dev "${dev:-}" --argjson clients "${clients:-0}" --argjson clientList "$client_json" --argjson hasAp "$has_ap" --argjson isRepeater "$is_repeater" --argjson hasCreateAp "$has_create_ap" --argjson insecureWihotspot "$insecure_pkg" --argjson wifiConnected "$wifi_connected" --arg connectedBand "$connected_band" --argjson ethernetConnected "$eth_connected" --argjson repeaterCapable "$repeater_capable" ' +
+  '  \'{"uuid": $uuid, "name": $con, "ssid": $ssid, "password": ., "band": $band, "active": $active, "device": $dev, "clients": $clients, "clientList": $clientList, "hasAp": $hasAp, "isRepeater": $isRepeater, "hasCreateAp": $hasCreateAp, "insecureWihotspot": $insecureWihotspot, "wifiConnected": $wifiConnected, "connectedBand": $connectedBand, "ethernetConnected": $ethernetConnected, "repeaterCapable": $repeaterCapable}\''
 
 // The password arrives on stdin and reaches nmcli through the scriptable
 // `connection edit` editor or create_ap through a protected temporary config file.
@@ -867,9 +907,10 @@ var hotspotApplyScript =
   ethDetectFunction +
   'IFS= read -r pwd\n' +
   'pwd=$(printf "%s" "$pwd" | tr -d "\\r\\n")\n' +
-  'action="$1"; con="$2"; ssid="$3"; band="$4"\n' +
+  'action="$1"; con="$2"; ssid="$3"; band="$4"; req_uuid="${5:-}"\n' +
   'if [[ "$action" != "save" && "$action" != "toggle" && "$action" != "stop" ]]; then exit 1; fi\n' +
   'con=$(printf "%s" "$con" | tr -d "\\r\\n")\n' +
+  'req_uuid=$(printf "%s" "$req_uuid" | tr -d "\\r\\n")\n' +
   'if [[ -z "$con" || "$con" == -* ]]; then con="Hotspot"; fi\n' +
   'ssid=$(printf "%s" "$ssid" | tr -d "\\r\\n")\n' +
   'if [[ -z "$ssid" || ${#ssid} -gt 32 || "$ssid" =~ [^[:print:]] ]]; then ssid="Omarchy-Hotspot"; fi\n' +
@@ -879,12 +920,34 @@ var hotspotApplyScript =
   'dev=$(nmcli -t -f DEVICE,TYPE device status 2>/dev/null | awk -F: \'$2=="wifi"{print $1; exit}\')\n' +
   'if [[ -n "$dev" && ! "$dev" =~ ^[a-zA-Z0-9_.-]+$ ]]; then dev=""; fi\n' +
   '\n' +
+  'con_uuid=""\n' +
+  'if [[ "$req_uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then\n' +
+  '  if nmcli connection show uuid "$req_uuid" >/dev/null 2>&1; then\n' +
+  '    mode=$(nmcli -g 802-11-wireless.mode connection show uuid "$req_uuid" 2>/dev/null)\n' +
+  '    if [[ "$mode" != "ap" ]]; then\n' +
+  '      echo "Selected profile is not an AP hotspot profile" >&2\n' +
+  '      exit 1\n' +
+  '    fi\n' +
+  '    con_uuid="$req_uuid"\n' +
+  '  fi\n' +
+  'fi\n' +
+  'if [[ -z "$con_uuid" ]]; then\n' +
+  '  for u in $(nmcli -t -f UUID,TYPE con show 2>/dev/null | awk -F: \'$2=="802-11-wireless"{print $1}\'); do\n' +
+  '    mode=$(nmcli -g 802-11-wireless.mode con show uuid "$u" 2>/dev/null)\n' +
+  '    if [[ "$mode" == "ap" ]]; then\n' +
+  '      cname=$(nmcli -g connection.id con show uuid "$u" 2>/dev/null)\n' +
+  '      if [[ "$cname" == "$con" || -z "$con_uuid" ]]; then con_uuid="$u"; fi\n' +
+  '      if [[ "$cname" == "$con" ]]; then break; fi\n' +
+  '    fi\n' +
+  '  done\n' +
+  'fi\n' +
+  '\n' +
   '# No built-in default passphrase: an empty one becomes a random per-device secret.\n' +
   'generated="false"\n' +
   'prepare_password() {\n' +
-  '  if [[ -z "$pwd" ]]; then\n' +
+  '  if [[ -z "$pwd" && -n "$con_uuid" ]]; then\n' +
   '    # Nothing supplied: keep the passphrase already saved in the profile.\n' +
-  '    pwd=$(nmcli -s -g 802-11-wireless-security.psk connection show id "$con" 2>/dev/null | head -n 1)\n' +
+  '    pwd=$(nmcli -s -g 802-11-wireless-security.psk connection show uuid "$con_uuid" 2>/dev/null | head -n 1)\n' +
   '  fi\n' +
   '  if [[ -z "$pwd" ]]; then\n' +
   '    pwd=$(LC_ALL=C tr -dc \'A-Za-z0-9\' < /dev/urandom | head -c 16)\n' +
@@ -900,9 +963,10 @@ var hotspotApplyScript =
   '# through the scriptable `connection edit` editor on stdin (printf is a builtin), so\n' +
   '# it never appears in any argv.\n' +
   'save_profile() {\n' +
-  '  local nm_out err_detail\n' +
-  '  if ! nmcli connection show id "$con" >/dev/null 2>&1; then\n' +
-  '    if ! nm_out=$(nmcli con add type wifi con-name "$con" autoconnect no ssid "$ssid" \\\n' +
+  '  local nm_out err_detail new_uuid\n' +
+  '  if [[ -z "$con_uuid" ]] || ! nmcli connection show uuid "$con_uuid" >/dev/null 2>&1; then\n' +
+  '    new_uuid=$(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid 2>/dev/null || true)\n' +
+  '    if ! nm_out=$(nmcli con add type wifi con-name "$con" ${new_uuid:+connection.uuid "$new_uuid"} autoconnect no ssid "$ssid" \\\n' +
   '      802-11-wireless.mode ap 802-11-wireless.band "$band" \\\n' +
   '      802-11-wireless-security.key-mgmt wpa-psk \\\n' +
   '      802-11-wireless-security.proto rsn \\\n' +
@@ -914,16 +978,29 @@ var hotspotApplyScript =
   '      echo "Failed to create hotspot connection: ${err_detail:-$nm_out}" >&2\n' +
   '      exit 1\n' +
   '    fi\n' +
+  '    con_uuid="$new_uuid"\n' +
+  '    if [[ -z "$con_uuid" ]]; then\n' +
+  '      for u in $(nmcli -t -f UUID,TYPE con show 2>/dev/null | awk -F: \'$2=="802-11-wireless"{print $1}\'); do\n' +
+  '        if [[ "$(nmcli -g 802-11-wireless.mode con show uuid "$u" 2>/dev/null)" == "ap" && "$(nmcli -g connection.id con show uuid "$u" 2>/dev/null)" == "$con" ]]; then\n' +
+  '          con_uuid="$u"; break\n' +
+  '        fi\n' +
+  '      done\n' +
+  '    fi\n' +
   '  else\n' +
-  '    nmcli con modify id "$con" 802-11-wireless.ssid "$ssid" 802-11-wireless.band "$band" \\\n' +
+  '    if ! nm_out=$(nmcli con modify uuid "$con_uuid" 802-11-wireless.ssid "$ssid" 802-11-wireless.band "$band" \\\n' +
   '      802-11-wireless-security.key-mgmt wpa-psk \\\n' +
   '      802-11-wireless-security.proto rsn \\\n' +
   '      802-11-wireless-security.pairwise ccmp \\\n' +
   '      802-11-wireless-security.group ccmp \\\n' +
   '      802-11-wireless-security.pmf 1 \\\n' +
-  '      ipv6.method ignore >/dev/null 2>&1 || true\n' +
+  '      ipv6.method ignore 2>&1); then\n' +
+  '      err_detail=$(echo "$nm_out" | grep -m 1 -i "error:" | sed \'s/^[Ee]rror:[[:space:]]*//\')\n' +
+  '      echo "Failed to update hotspot connection: ${err_detail:-$nm_out}" >&2\n' +
+  '      exit 1\n' +
+  '    fi\n' +
   '  fi\n' +
-  '  if ! printf "set 802-11-wireless-security.psk %s\\nsave\\nquit\\n" "$pwd" | nmcli connection edit id "$con" >/dev/null 2>&1; then\n' +
+  '  [[ -n "$con_uuid" ]] || { echo "Failed to locate hotspot profile UUID" >&2; exit 1; }\n' +
+  '  if ! printf "set 802-11-wireless-security.psk %s\\nsave\\nquit\\n" "$pwd" | nmcli connection edit uuid "$con_uuid" >/dev/null 2>&1; then\n' +
   '    echo "Failed to configure hotspot password" >&2\n' +
   '    exit 1\n' +
   '  fi\n' +
@@ -955,17 +1032,34 @@ var hotspotApplyScript =
   '}\n' +
   '\n' +
   'is_running="false"\n' +
+  'nm_ap_active="false"\n' +
+  'if [[ -n "$con_uuid" ]] && nmcli -t -f UUID,ACTIVE connection show 2>/dev/null | grep -q -F -x "${con_uuid}:yes"; then\n' +
+  '  nm_ap_active="true"\n' +
+  'fi\n' +
   'if find_ap; then\n' +
   '  is_running="true"\n' +
-  'elif nmcli -t -f NAME,ACTIVE connection show 2>/dev/null | grep -q -F -x "${con}:yes"; then\n' +
+  'elif [[ "$nm_ap_active" == "true" ]]; then\n' +
   '  is_running="true"\n' +
   'fi\n' +
   '\n' +
   'if [[ "$action" == "stop" ]] || [[ "$action" == "toggle" && "$is_running" == "true" ]]; then\n' +
   '  if [[ -n "$ap_pid" ]]; then\n' +
-  '    printf "%s\\n" "$ap_helper" | pkexec bash -s create-ap-root stop >/dev/null 2>&1 || true\n' +
+  '    if ! pk_out=$(printf "%s\\n" "$ap_helper" | pkexec bash -s create-ap-root stop 2>&1); then\n' +
+  '      if echo "$pk_out" | grep -qi "not authorized"; then\n' +
+  '        echo "Hotspot stop cancelled: polkit authorization denied or dismissed." >&2\n' +
+  '      else\n' +
+  '        echo "Failed to stop hotspot: ${pk_out:-polkit error}" >&2\n' +
+  '      fi\n' +
+  '      exit 1\n' +
+  '    fi\n' +
   '  fi\n' +
-  '  nmcli con down id "$con" >/dev/null 2>&1 || true\n' +
+  '  if [[ "$nm_ap_active" == "true" ]]; then\n' +
+  '    if ! nm_out=$(nmcli con down uuid "$con_uuid" 2>&1); then\n' +
+  '      err_detail=$(echo "$nm_out" | grep -m 1 -i "error:" | sed \'s/^[Ee]rror:[[:space:]]*//\')\n' +
+  '      echo "Failed to stop hotspot: ${err_detail:-$nm_out}" >&2\n' +
+  '      exit 1\n' +
+  '    fi\n' +
+  '  fi\n' +
   '  exit 0\n' +
   'fi\n' +
   '\n' +
@@ -1182,7 +1276,7 @@ var hotspotApplyScript =
   '    fi\n' +
   '  fi\n' +
   '  save_profile\n' +
-  '  if ! nm_out=$(nmcli con up id "$con" 2>&1); then\n' +
+  '  if ! nm_out=$(nmcli con up uuid "$con_uuid" 2>&1); then\n' +
   '    err_detail=$(echo "$nm_out" | grep -m 1 -i "error:" | sed \'s/^[Ee]rror:[[:space:]]*//\')\n' +
   '    echo "Failed to start hotspot: ${err_detail:-$nm_out}" >&2\n' +
   '    exit 1\n' +
@@ -1194,24 +1288,34 @@ var hotspotApplyScript =
 var hotspotQrScript =
   'IFS= read -r pwd; ' +
   'pwd=$(printf "%s" "$pwd" | tr -d "\\r\\n"); ' +
-  'ssid="$1"; ' +
+  'ssid="$1"; req_uuid="${2:-}"; ' +
   'ssid=$(printf "%s" "$ssid" | tr -d "\\r\\n"); ' +
+  'req_uuid=$(printf "%s" "$req_uuid" | tr -d "\\r\\n"); ' +
+  'if ! command -v qrencode >/dev/null 2>&1; then echo "qrencode is not installed" >&2; exit 1; fi; ' +
   'if [[ -z "$ssid" || -z "$pwd" ]]; then ' +
-  '  con=""; ' +
-  '  for uuid in $(nmcli -t -f UUID,TYPE con show 2>/dev/null | awk -F: \'$2=="802-11-wireless"{print $1}\'); do ' +
-  '    mode=$(nmcli -g 802-11-wireless.mode con show "$uuid" 2>/dev/null); ' +
-  '    if [[ "$mode" == "ap" ]]; then con=$(nmcli -g connection.id con show "$uuid" 2>/dev/null); break; fi; ' +
-  '  done; ' +
-  '  if [[ -z "$con" ]]; then con="Hotspot"; fi; ' +
-  '  if [[ -z "$ssid" ]]; then ' +
-  '    nm_s=$(nmcli -s -g 802-11-wireless.ssid connection show id "$con" 2>/dev/null || true); ' +
-  '    ssid="${nm_s:-Omarchy-Hotspot}"; ' +
-  '    ssid=$(printf "%s" "$ssid" | tr -d "\\r\\n"); ' +
+  '  con_uuid=""; ' +
+  '  if [[ "$req_uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then ' +
+  '    if [[ "$(nmcli -g 802-11-wireless.mode con show uuid "$req_uuid" 2>/dev/null)" == "ap" ]]; then con_uuid="$req_uuid"; fi; ' +
   '  fi; ' +
-  '  if [[ -z "$pwd" ]]; then ' +
-  '    nm_p=$(nmcli -s -g 802-11-wireless-security.psk connection show id "$con" 2>/dev/null || true); ' +
-  '    pwd="$nm_p"; ' +
-  '    pwd=$(printf "%s" "$pwd" | tr -d "\\r\\n"); ' +
+  '  if [[ -z "$con_uuid" ]]; then ' +
+  '    for u in $(nmcli -t -f UUID,TYPE con show 2>/dev/null | awk -F: \'$2=="802-11-wireless"{print $1}\'); do ' +
+  '      mode=$(nmcli -g 802-11-wireless.mode con show uuid "$u" 2>/dev/null); ' +
+  '      if [[ "$mode" == "ap" ]]; then con_uuid="$u"; break; fi; ' +
+  '    done; ' +
+  '  fi; ' +
+  '  if [[ -n "$con_uuid" ]]; then ' +
+  '    if [[ -z "$ssid" ]]; then ' +
+  '      nm_s=$(nmcli -s -g 802-11-wireless.ssid connection show uuid "$con_uuid" 2>/dev/null || true); ' +
+  '      ssid="${nm_s:-Omarchy-Hotspot}"; ' +
+  '      ssid=$(printf "%s" "$ssid" | tr -d "\\r\\n"); ' +
+  '    fi; ' +
+  '    if [[ -z "$pwd" ]]; then ' +
+  '      nm_p=$(nmcli -s -g 802-11-wireless-security.psk connection show uuid "$con_uuid" 2>/dev/null || true); ' +
+  '      pwd="$nm_p"; ' +
+  '      pwd=$(printf "%s" "$pwd" | tr -d "\\r\\n"); ' +
+  '    fi; ' +
+  '  elif [[ -z "$ssid" ]]; then ' +
+  '    ssid="Omarchy-Hotspot"; ' +
   '  fi; ' +
   'fi; ' +
   'escape_wifi_qr() { ' +
@@ -1220,7 +1324,7 @@ var hotspotQrScript =
   '  value=${value//;/\\\\;}; ' +
   '  value=${value//,/\\\\,}; ' +
   '  value=${value//:/\\\\:}; ' +
-  '  value=${value//\"/\\\\\"}; ' +
+  '  value=${value//\\"/\\\\\\"}; ' +
   '  printf "%s" "$value"; ' +
   '}; ' +
   'if [[ -n "$pwd" ]]; then ' +

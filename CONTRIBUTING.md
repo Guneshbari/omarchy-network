@@ -79,7 +79,7 @@ The user interface is built with Quickshell and Omarchy shell components:
 - **Preserve panel lifecycle**: Panels must handle rapid open, close, and `Escape` dismissal cleanly. Timers and active polling scripts should pause when the panel is closed.
 - **Keyboard navigation**: All interactive controls, dialogs, and input forms should be navigable using Arrow keys or Vim keys (`h`/`j`/`k`/`l`), `Tab`/`Shift+Tab`, and `Enter`.
 - **Form design**: Input fields for credentials should support standard visibility toggles, clear placeholder hints, and validation feedback.
-- **Theme integration**: Use Omarchy theme tokens (`Style`, `Color`, `root.bar.foreground`, etc.) rather than hardcoding arbitrary color hex codes or fonts.
+- **Theme integration**: Use Omarchy theme tokens (`Style`, `Commons.Color` on Qt 6.12+, `root.bar.foreground`, etc.) rather than hardcoding arbitrary color hex codes or fonts.
 - **Visual evidence**: For PRs introducing noticeable visual or layout changes, attach clear before-and-after screenshots to the PR description.
 
 ---
@@ -108,8 +108,19 @@ qmllint -I "$OMARCHY_PATH/shell" Panel.qml
 qmllint -I /usr/share/omarchy/shell Panel.qml
 ```
 
-### 3. Run Repository Tests
-If test scripts exist in the repository for the modified component, execute them and ensure all assertions pass without error.
+### 3. Run Repository Validator & Tests
+Run the repository validator (including manifest schema checks, embedded script `bash -n`, installer parity, safety scans, and offline mocked unit tests):
+
+```bash
+OMARCHY_PATH=/usr/share/omarchy bash scripts/validate.sh --require-runtime
+```
+
+If you only want to run the offline unit tests without the Omarchy runtime tools:
+
+```bash
+node --test tests/model.test.js
+python3 -m unittest discover -s tests -p "test_*.py" -v
+```
 
 ### 4. Lifecycle & Runtime Verification
 Deploy your branch to your local plugin directory (`~/.config/omarchy/plugins/community.network/`) and verify:

@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - "release/**"
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Runs static checks, manifest/entryPoint schema verification, ShellCheck,
+  # embedded bash verification, installer parity, safety scans, and mocked tests.
+  # Omarchy-specific runtime checks (`omarchy plugin validate`, module-aware
+  # `qmllint -I "$OMARCHY_PATH/shell"`, live Quickshell load, NetworkManager/Polkit,
+  # and physical Wi-Fi hardware behavior) cannot execute on ubuntu-latest and are
+  # explicitly reported as SKIPPED here; run `bash scripts/validate.sh --require-runtime`
+  # on an Omarchy host before releasing.
+  validate-and-test:
+    name: Static Validation & Mocked Tests (Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Install CI validation packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends jq shellcheck
+
+      - name: Run repository validator and regression suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ci-logs
+          bash scripts/validate.sh | tee ci-logs/validate.log
+
+      - name: Upload validation logs on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ci-validation-logs
+          path: ci-logs/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # Verifies upstream create_ap commit pin and patched /run/create_ap SHA-256
+  # against Model.js (`createApPatchedSha256`).
+  verify-create-ap-pin:
+    name: Verify Pinned create_ap Checksum
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Verify upstream and patched SHA-256
+        run: bash scripts/verify-create-ap.sh

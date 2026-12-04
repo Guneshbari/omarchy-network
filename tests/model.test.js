@@ -1,0 +1,201 @@
+"use strict";
+
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const Model = require("../Model.js");
+
+const REPO_ROOT = path.resolve(__dirname, "..");
+
+describe("Network and band parsers", () => {
+  it("parses connected status lines and handles defaults", () => {
+    assert.deepEqual(Model.parseNetworkStatus("wifi\tHomeNet\t84\t5180\r\n"), {
+      kind: "wifi",
+      label: "HomeNet",
+      signalStrength: 84,
+      frequency: "5180",
+    });
+
+    assert.deepEqual(Model.parseNetworkStatus(""), {
+      kind: "disconnected",
+      label: "",
+      signalStrength: -1,
+      frequency: "",
+    });
+  });
+
+  it("parses key-value lines and band status", () => {
+    const raw = [
+      "iface\twlan0",
+      "type\twifi",
+      "band\t5",
+      "selected\tauto",
+      "available\t2.4 5 6",
+    ].join("\n");
+
+    const kv = Model.parseKeyValue(raw);
+    assert.equal(kv.iface, "wlan0");
+    assert.equal(kv.available, "2.4 5 6");
+
+    assert.deepEqual(Model.parseBandStatus(raw), {
+      band: "5",
+      selected: "auto",
+      available: ["2.4", "5", "6"],
+    });
+    assert.equal(Model.bandSectionTitle("auto", "5"), "WI-FI BAND: 5GHZ");
+    assert.equal(Model.bandSectionTitle("5", "5"), "WI-FI BAND");
+    assert.equal(Model.bandLabel("auto"), "Auto");
+    assert.equal(Model.bandLabel("2.4"), "2.4ghz");
+    assert.equal(Model.bandTooltip("auto"), "Let Wi-Fi pick the band");
+    assert.equal(Model.bandTooltip("5"), "Stay on 5ghz");
+  });
+
+  it("formats header speed, frequency, and ethernet header details", () => {
+    assert.equal(Model.formatHeaderSpeed(1000), "1gbit");
+    assert.equal(Model.formatHeaderSpeed(2500), "2.5gbit");
+    assert.equal(Model.formatHeaderSpeed(100), "100mbit");
+    assert.equal(Model.formatHeaderSpeed(-1), "");
+
+    assert.equal(Model.formatHeaderFreq(2437), "2.4ghz");
+    assert.equal(Model.formatHeaderFreq(5180), "5ghz");
+    assert.equal(Model.formatHeaderFreq(6115), "6ghz");
+    assert.equal(Model.formatHeaderFreq(0), "");
+
+    assert.equal(Model.headerDetail({ type: "ethernet", speed: 1000 }), "1gbit");
+    assert.equal(Model.headerDetail({ type: "wifi", speed: 866 }), "");
+  });
+});
+
+describe("SSID decoding and display sanitization", () => {
+  it("decodes iw hex escapes cleanly and preserves invalid escapes verbatim", () => {
+    assert.equal(Model.decodeIwSsid("Coffee\\x20Shop"), "Coffee Shop");
+    assert.equal(Model.decodeIwSsid("Net\\xe2\\x98\\x85"), "Net★");
+    assert.equal(Model.decodeIwSsid("Ctrl\\x00Name"), "Ctrl\\x00Name");
+    assert.equal(Model.decodeIwSsid("Bad\\xzzEscape"), "Bad\\xzzEscape");
+  });
+
+  it("strips control and bidi override characters in displayText", () => {
+    const dirty = "Corp\u0007Net\u202Eevil\u007F";
+    assert.equal(Model.displayText(dirty), "CorpNetevil");
+  });
+});
+
+describe("Wi-Fi row mapping, sorting, and failure reasons", () => {
+  it("prioritizes connected then known then descending signal and caps rows at MAX_WIFI_ROWS", () => {
+    const raw = [];
+    for (let i = 0; i < 165; i++) {
+      raw.push({
+        name: `Net-${i}`,
+        signalStrength: i / 200,
+        connected: i === 5,
+        known: i === 5 || i === 10,
+        security: 1,
+      });
+    }
+
+    const rows = Model.sortWifiRows(raw.map((n) => Model.wifiRow(n)));
+
+    assert.equal(rows.length, Model.MAX_WIFI_ROWS);
+    assert.equal(rows[0].ssid, "Net-5");
+    assert.equal(rows[0].connected, true);
+    assert.equal(rows[1].ssid, "Net-10");
+    assert.equal(rows[1].known, true);
+    assert.equal(rows[1].signal, 5);
+    assert.ok(rows[2].signal >= rows[3].signal);
+  });
+
+  it("maps failure reasons and passphrase reprompting accurately", () => {
+    const reasons = {
+      NoSecrets: 1,
+      WifiAuthTimeout: 2,
+      WifiNetworkLost: 3,
+      WifiClientDisconnected: 4,
+      WifiClientFailed: 5,
+    };
+
+    assert.equal(Model.requiresCredentials(1, 0, 99), true);
+    assert.equal(Model.requiresCredentials(0, 0, 99), false);
+    assert.equal(Model.networkFailureReason(reasons.NoSecrets, true, reasons), "Passphrase required");
+    assert.equal(Model.networkFailureReason(reasons.WifiAuthTimeout, true, reasons), "Wrong password");
+    assert.equal(Model.networkFailureReason(reasons.WifiAuthTimeout, false, reasons), "Failed to connect");
+    assert.equal(Model.shouldRepromptPassphrase(reasons.WifiAuthTimeout, true, reasons), true);
+    assert.equal(Model.shouldRepromptPassphrase(reasons.WifiNetworkLost, true, reasons), false);
+  });
+
+  it("validates enterprise server domains strictly", () => {
+    assert.equal(Model.isValidServerDomain("radius.university.edu"), true);
+    assert.equal(Model.isValidServerDomain("auth-01.corp.example.com"), true);
+    assert.equal(Model.isValidServerDomain("localhost"), false);
+    assert.equal(Model.isValidServerDomain(".example.com"), false);
+    assert.equal(Model.isValidServerDomain("bad host.com"), false);
+    assert.equal(Model.isValidServerDomain(""), false);
+  });
+});
+
+describe("Throughput, ping telemetry, and QR matrix parsing", () => {
+  it("computes delta rates safely and ignores first sample", () => {
+    const t0 = Model.throughputState(
+      { prevIface: "", prevSampleTime: 0, prevRxBytes: 0, prevTxBytes: 0 },
+      { iface: "wlan0", rx_bytes: 1000, tx_bytes: 500 },
+      1000
+    );
+    assert.equal(t0.downloadRate, 0);
+    assert.equal(t0.uploadRate, 0);
+
+    const t1 = Model.throughputState(
+      t0,
+      { iface: "wlan0", rx_bytes: 3048, tx_bytes: 1524 },
+      1002
+    );
+    assert.equal(t1.downloadRate, 1024);
+    assert.equal(t1.uploadRate, 512);
+    assert.equal(Model.formatBytes(1536), "1.5 KB");
+    assert.equal(Model.formatRate(1024), "1.0 KB/s");
+  });
+
+  it("tracks rolling ping window and packet loss percentage", () => {
+    let s = Model.pingLatencyState({ pingIface: "wlan0", routerPingSamples: [], internetPingSamples: [] }, { iface: "wlan0", internet_ping_ms: "24.6" }, 5, 3);
+    s = Model.pingLatencyState(s, { iface: "wlan0", internet_ping_ms: "-1" }, 5, 3);
+    s = Model.pingLatencyState(s, { iface: "wlan0", internet_ping_ms: "26.0" }, 5, 3);
+
+    assert.equal(s.internetPingPacketLoss, 33);
+    assert.equal(Math.round(s.internetPingLatency * 10) / 10, 25.3);
+    assert.equal(Model.formatPacketLoss(s.internetPingPacketLoss), "33%");
+    assert.equal(Model.formatPingLatency(s.internetPingLatency), "25 ms");
+  });
+
+  it("validates binary QR matrix output", () => {
+    assert.deepEqual(Model.parseQrMatrix("101\n010\n101\n"), {
+      rows: ["101", "010", "101"],
+      size: 3,
+    });
+    assert.deepEqual(Model.parseQrMatrix("101\n01\n"), { rows: [], size: 0 });
+    assert.deepEqual(Model.parseQrMatrix("102\n010\n101\n"), { rows: [], size: 0 });
+  });
+});
+
+describe("Embedded script security and regression invariants", () => {
+  it("never passes secrets on command line arguments in embedded scripts", () => {
+    assert.match(Model.enterpriseConnectScript, /IFS= read -r pw/);
+    assert.match(Model.enterpriseConnectScript, /IFS= read -r identity/);
+    assert.match(Model.enterpriseConnectScript, /nmcli connection edit uuid "\$u"/);
+
+    assert.match(Model.hotspotApplyScript, /IFS= read -r pwd/);
+    assert.match(Model.hotspotApplyScript, /nmcli connection edit uuid "\$con_uuid"/);
+    assert.match(Model.hotspotApplyScript, /pkexec bash -s create-ap-root start --config "\$cap_conf"/);
+    assert.doesNotMatch(Model.hotspotApplyScript, /pkexec bash -c/);
+
+    assert.match(Model.hotspotQrScript, /IFS= read -r pwd/);
+    assert.match(Model.createApRootHelper, /rundir=\/run\/create_ap/);
+    assert.doesNotMatch(Model.createApRootHelper, /\/tmp\/create_ap\./);
+  });
+
+  it("matches Panel.qml Qt 6.12 Commons.Color qualification and keeps no dead headerHasDisconnect", () => {
+    const qml = fs.readFileSync(path.join(REPO_ROOT, "Panel.qml"), "utf8");
+    assert.match(qml, /^import qs\.Commons as Commons/m);
+    assert.doesNotMatch(qml, /(^|[^A-Za-z0-9_.])Color\./m);
+    assert.doesNotMatch(qml, /headerHasDisconnect/);
+    assert.match(qml, /stdinEnabled = false/);
+  });
+});
