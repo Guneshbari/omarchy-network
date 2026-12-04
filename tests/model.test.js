@@ -198,4 +198,55 @@ describe("Embedded script security and regression invariants", () => {
     assert.doesNotMatch(qml, /headerHasDisconnect/);
     assert.match(qml, /stdinEnabled = false/);
   });
+
+  it("enforces Omarchy 4.6 Panel.qml architecture, ShellIpc, theming, and EOF lifecycle regressions (REG-01..08)", () => {
+    const qml = fs.readFileSync(path.join(REPO_ROOT, "Panel.qml"), "utf8");
+
+    // REG-01: Lazy KeyboardPanel content loader
+    assert.match(qml, /focusTarget:\s*panel\.loadedContent/);
+    assert.match(qml, /contentHeight:\s*panel\.fittedContentHeight\(panel\.loadedContentHeight\)/);
+    assert.match(qml, /content:\s*PanelKeyCatcher\s*\{[\s\S]*?property alias heroMeta:\s*heroMeta/);
+
+    // REG-02: Null-safe bar helpers and zero unguarded UI bar references
+    assert.match(qml, /readonly property color panelForeground:\s*root\.bar \? root\.bar\.foreground : Commons\.Color\.foreground/);
+    assert.match(qml, /readonly property string panelFontFamily:\s*root\.bar \? root\.bar\.fontFamily : Style\.font\.family/);
+    assert.match(qml, /readonly property color panelUrgent:\s*root\.bar \? root\.bar\.urgent : Commons\.Color\.urgent/);
+    const nonHelperLines = qml
+      .split(/\r?\n/)
+      .filter((line) => !/readonly property .*root\.bar \? root\.bar\./.test(line))
+      .join("\n");
+    assert.doesNotMatch(nonHelperLines, /root\.bar\.(foreground|fontFamily|urgent)\b/);
+
+    // REG-03: ShellIpc migration instead of raw IpcHandler
+    assert.match(qml, /ShellIpc\s*\{\s*target:\s*"community\.network"/);
+    assert.match(qml, /ShellIpc\s*\{\s*target:\s*"omarchy\.network"/);
+    assert.doesNotMatch(qml, /\bIpcHandler\s*\{/);
+
+    // REG-05: Summoned helper plugins preserved
+    assert.match(qml, /root\.bar\.shell\.summon\("omarchy\.wifiqr"/);
+    assert.match(qml, /root\.bar\.shell\.summon\("omarchy\.speedtest"/);
+
+    // REG-06: Native hotspot TextField controls and themed urgent error color
+    const hotspotSsidMatch = qml.match(/id:\s*hotspotSsidField[\s\S]*?id:\s*hotspotPasswordField[\s\S]*?hotspotBandRow/);
+    assert.ok(hotspotSsidMatch, "Expected hotspot form fields block in Panel.qml");
+    assert.doesNotMatch(hotspotSsidMatch[0], /background:\s*Rectangle\s*\{/);
+    assert.doesNotMatch(hotspotSsidMatch[0], /echoMode:/);
+    assert.match(hotspotSsidMatch[0], /password:\s*true/);
+    assert.match(hotspotSsidMatch[0], /revealed:\s*root\.hotspotPasswordVisible/);
+    assert.doesNotMatch(qml, /#ff6b6b/i);
+
+    // REG-07: Hardware-gated wired controls and truthful empty state
+    assert.match(qml, /readonly property bool hasWiredHardware:\s*wiredDeviceName !== "" \|\| !!wiredDevice/);
+    assert.match(qml, /No Ethernet adapter detected/);
+
+    // REG-08: Explicit stdinEnabled enable/write/EOF close lifecycle on secret processes
+    for (const procId of ["enterpriseConnect", "hotspotApplyProc", "hotspotQrProc"]) {
+      const re = new RegExp(`id:\\s*${procId}[\\s\\S]*?\\n\\s{2}\\}`, "m");
+      const block = qml.match(re);
+      assert.ok(block, `Expected Process block for ${procId}`);
+      assert.match(block[0], /stdinEnabled:\s*false/);
+      assert.match(block[0], /if \(stdinEnabled\) \{[\s\S]*?write\([\s\S]*?stdinEnabled = false/);
+      assert.match(qml, new RegExp(`${procId}\\.stdinEnabled = true`));
+    }
+  });
 });

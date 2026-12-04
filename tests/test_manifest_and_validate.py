@@ -132,6 +132,12 @@ class ManifestAndValidatorTests(unittest.TestCase):
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("Embedded script & installer parity", res.stdout)
 
+    def test_manifest_preserves_community_id_and_clone_source(self):
+        data = json.loads((REPO_ROOT / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(data.get("id"), "community.network")
+        self.assertEqual(data.get("version"), "1.3.0")
+        self.assertEqual(data.get("omarchy", {}).get("clonedFrom"), "omarchy.network")
+
 
 if __name__ == "__main__":
     unittest.main()

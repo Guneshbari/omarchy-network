@@ -14,9 +14,15 @@ Panel {
   id: root
   moduleName: "community.network"
   ipcTarget: "community.network"
-  // manageIpc: false so this panel can own the single IpcHandler the target
-  // permits — needed for the toggleNetwork method below.
+  // manageIpc: false so this panel can own the single ShellIpc handler the
+  // target permits — needed for the toggleNetwork and compat methods below.
   manageIpc: false
+
+  // Null-safe theme helpers so Panel renders without TypeErrors when instantiated
+  // outside a Bar host (e.g. headless harness / dynamic inspection).
+  readonly property color panelForeground: root.bar ? root.bar.foreground : Commons.Color.foreground
+  readonly property string panelFontFamily: root.bar ? root.bar.fontFamily : Style.font.family
+  readonly property color panelUrgent: root.bar ? root.bar.urgent : Commons.Color.urgent
 
   // Centralized close so callers can't forget to drop the passphrase prompt.
   function close() {
@@ -120,6 +126,7 @@ Panel {
   property string wiredStatusMsg: ""
   property bool wiredStatusIsError: false
   readonly property bool hasWired: true
+  readonly property bool hasWiredHardware: wiredDeviceName !== "" || !!wiredDevice
   property bool wiredInputFocused: false
   property int wiredIndex: 0
   property int wiredRow: 0
@@ -302,7 +309,8 @@ Panel {
     if (hotspotInputFocused || wiredInputFocused) {
       hotspotInputFocused = false
       wiredInputFocused = false
-      if (root.opened && keyCatcher) keyCatcher.forceActiveFocus()
+      var kc = panel.loadedContent
+      if (root.opened && kc) kc.forceActiveFocus()
     }
     activeTab = target
     if (fromTabBar) {
@@ -340,7 +348,26 @@ Panel {
     Qt.callLater(function() { root.refresh(true) })
   }
 
-  IpcHandler {
+  // Primary IPC handler coordinated across monitors by IpcRegistry via ShellIpc.
+  ShellIpc {
+    target: "community.network"
+
+    function open() { root.open() }
+    function close() { root.close() }
+    function show() { root.open() }
+    function hide() { root.close() }
+    function toggle() { root.toggle() }
+    function toggleNetwork() { root.toggleNetwork() }
+    function showQr() { root.summonWifiQr(true) }
+    function showHotspotQr() { root.summonHotspotQr() }
+    function dismissHotspotQr() { root.dismissHotspotQr() }
+    function speedTest() { root.summonSpeedTest() }
+    function editHotspot() { root.open(); root.selectTab("hotspot", false); root.openHotspotEdit() }
+    function toggleHotspot() { root.toggleHotspot() }
+  }
+
+  // Legacy omarchy.network IPC compatibility route coordinated via ShellIpc.
+  ShellIpc {
     target: "omarchy.network"
 
     function open() { root.open() }
@@ -351,23 +378,6 @@ Panel {
     function toggleNetwork() { root.toggleNetwork() }
     // Compat routes for configs that summon the centered cards through the
     // network target; both cards are their own plugins now.
-    function showQr() { root.summonWifiQr(true) }
-    function showHotspotQr() { root.summonHotspotQr() }
-    function dismissHotspotQr() { root.dismissHotspotQr() }
-    function speedTest() { root.summonSpeedTest() }
-    function editHotspot() { root.open(); root.selectTab("hotspot", false); root.openHotspotEdit() }
-    function toggleHotspot() { root.toggleHotspot() }
-  }
-
-  IpcHandler {
-    target: "community.network"
-
-    function open() { root.open() }
-    function close() { root.close() }
-    function show() { root.open() }
-    function hide() { root.close() }
-    function toggle() { root.toggle() }
-    function toggleNetwork() { root.toggleNetwork() }
     function showQr() { root.summonWifiQr(true) }
     function showHotspotQr() { root.summonHotspotQr() }
     function dismissHotspotQr() { root.dismissHotspotQr() }
@@ -425,7 +435,7 @@ Panel {
   }
 
   function selectWiredByDelta(delta) {
-    if (wiredRow === 0) {
+    if (!root.hasWiredHardware || wiredRow === 0) {
       return
     } else if (wiredRow === 1) {
       wiredIndex = Math.max(0, Math.min(1, wiredIndex + delta))
@@ -437,7 +447,10 @@ Panel {
   function activateWired() {
     if (wiredRow === 0) {
       openNmtui()
-    } else if (wiredRow === 1) {
+      return
+    }
+    if (!root.hasWiredHardware) return
+    if (wiredRow === 1) {
       if (wiredIndex === 0) {
         wiredSelectedMethod = "auto"
       } else if (wiredIndex === 1) {
@@ -598,7 +611,10 @@ Panel {
       passwordText = ""
       identityText = ""
       domainText = ""
-      Qt.callLater(function() { if (keyCatcher) keyCatcher.forceActiveFocus() })
+      Qt.callLater(function() {
+        var kc = panel.loadedContent
+        if (root.opened && kc) kc.forceActiveFocus()
+      })
     }
   }
 
@@ -1117,6 +1133,9 @@ Panel {
           root.wiredDns = root.wiredSavedDns
           root.wiredSelectedMethod = root.wiredMethod
         }
+      } else if (data) {
+        root.wiredConnectionUuid = ""
+        root.wiredDeviceName = ""
       }
     } catch (e) {}
   }
@@ -1294,6 +1313,7 @@ Panel {
       : (!root.hotspotEthernetConnected && root.hotspotWifiConnected && root.hotspotHasCreateAp ? "Starting Wi-Fi repeater..." : "Starting hotspot...")
     root.hotspotStatusIsError = false
     hotspotApplyProc.secret = root.hotspotPassword || ""
+    hotspotApplyProc.stdinEnabled = true
     var effectiveBand = (!root.hotspotEthernetConnected && root.hotspotWifiConnected && root.hotspotConnectedBand)
       ? root.hotspotConnectedBand
       : (root.hotspotBand || "bg")
@@ -1353,6 +1373,7 @@ Panel {
       ? root.hotspotConnectedBand
       : root.hotspotDraftBand
     hotspotApplyProc.secret = root.hotspotDraftPassword || root.hotspotPassword || ""
+    hotspotApplyProc.stdinEnabled = true
     hotspotApplyProc.command = [
       "bash", "-c", Model.hotspotApplyScript, "hotspot-apply",
       "save",
@@ -1447,6 +1468,7 @@ Panel {
     root.hotspotQrSize = 0
     root.hotspotQrRows = []
     hotspotQrProc.secret = root.hotspotPassword || ""
+    hotspotQrProc.stdinEnabled = true
     hotspotQrProc.command = [
       "bash", "-c", Model.hotspotQrScript, "hotspot-qr",
       root.hotspotSsid || "Omarchy-Hotspot",
@@ -1572,6 +1594,7 @@ Panel {
     if (!Model.isValidServerDomain(dom)) return
     runNetworkAction("connect", networkForSsid(ssid), function(network) {
       enterpriseConnect.secret = passphrase + "\n" + identity
+      enterpriseConnect.stdinEnabled = true
       enterpriseConnect.command = ["bash", "-c", Model.enterpriseConnectScript, "nmcli-eap", ssid, ca, dom]
       enterpriseConnect.running = true
       root.passwordText = ""
@@ -1585,13 +1608,17 @@ Panel {
   Process {
     id: enterpriseConnect
     property string secret: ""
-    stdinEnabled: true
+    stdinEnabled: false
     onStarted: {
-      write(secret + "\n")
-      secret = ""
+      if (stdinEnabled) {
+        write(secret + "\n")
+        secret = ""
+        stdinEnabled = false
+      }
     }
     onExited: function(exitCode) {
       secret = ""
+      stdinEnabled = false
       if (exitCode !== 0) {
         root.failNetworkAction(root.networkForSsid(root.actionSsid), connectionFailReasons.WifiClientFailed)
       }
@@ -1748,10 +1775,13 @@ Panel {
   Process {
     id: hotspotApplyProc
     property string secret: ""
-    stdinEnabled: true
+    stdinEnabled: false
     onStarted: {
-      write(secret + "\n")
-      secret = ""
+      if (stdinEnabled) {
+        write(secret + "\n")
+        secret = ""
+        stdinEnabled = false
+      }
     }
     stdout: StdioCollector {
       id: hotspotApplyOut
@@ -1762,6 +1792,8 @@ Panel {
       waitForEnd: true
     }
     onExited: function(exitCode) {
+      secret = ""
+      stdinEnabled = false
       root.hotspotBusy = false
       root.hotspotDraftPassword = ""
       if (exitCode === 0) {
@@ -1783,10 +1815,13 @@ Panel {
   Process {
     id: hotspotQrProc
     property string secret: ""
-    stdinEnabled: true
+    stdinEnabled: false
     onStarted: {
-      write(secret + "\n")
-      secret = ""
+      if (stdinEnabled) {
+        write(secret + "\n")
+        secret = ""
+        stdinEnabled = false
+      }
     }
     stdout: StdioCollector {
       id: qrStdout
@@ -1809,6 +1844,7 @@ Panel {
     }
     onExited: function(exitCode) {
       secret = ""
+      stdinEnabled = false
       root.hotspotQrLoading = false
       if (root.hotspotExpectedStop) return
       if (exitCode !== 0) {
@@ -1851,14 +1887,14 @@ Panel {
   SequentialAnimation {
     id: connectionPhraseSwap
     PropertyAnimation {
-      target: heroMeta; property: "opacity"
+      target: panel.loadedContent ? panel.loadedContent.heroMeta : null; property: "opacity"
       to: 0.0; duration: 180; easing.type: Easing.OutQuad
     }
     ScriptAction {
       script: root.connectionPhraseIndex = (root.connectionPhraseIndex + 1) % root.connectionPhrases.length
     }
     PropertyAnimation {
-      target: heroMeta; property: "opacity"
+      target: panel.loadedContent ? panel.loadedContent.heroMeta : null; property: "opacity"
       to: 1.0; duration: 260; easing.type: Easing.InQuad
     }
   }
@@ -1868,7 +1904,7 @@ Panel {
     function onInfoChanged() {
       if (!(root.info.type === "ethernet" || (root.info.type === "wifi" && root.canDisconnect))) {
         connectionPhraseSwap.stop()
-        heroMeta.opacity = 1.0
+        if (panel.loadedContent && panel.loadedContent.heroMeta) panel.loadedContent.heroMeta.opacity = 1.0
       }
     }
   }
@@ -1923,15 +1959,17 @@ Panel {
     owner: root
     bar: root.bar
     open: root.opened
-    focusTarget: keyCatcher
+    focusTarget: panel.loadedContent
     contentWidth: panel.fittedContentWidth(Style.space(380))
-    contentHeight: panel.fittedContentHeight(column.implicitHeight)
+    contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
 
     // Catches all unhandled keys for keyboard navigation. AfterItem priority
     // lets the passphrase TextField (a child via focus chain) get its keys
     // first; only events the focused subtree ignores bubble back here.
-    PanelKeyCatcher {
+    content: PanelKeyCatcher {
       id: keyCatcher
+      property alias heroMeta: heroMeta
+      implicitHeight: column.implicitHeight
       anchors.fill: parent
       // Freeze the cursor model while the inline password prompt is open;
       // the TextField inside owns input until Esc/Enter/Cancel.
@@ -2019,6 +2057,17 @@ Panel {
               }
             }
           } else if (root.focusSection === "wired") {
+            if (!root.hasWiredHardware) {
+              if (dy < 0) {
+                if (root.visibleTabs.length > 1) {
+                  root.focusSection = "tabs"
+                  root.tabCursorIndex = root.activeTabIndex()
+                } else {
+                  root.focusSection = "dns"
+                }
+              }
+              return
+            }
             if (dy < 0) {
               if (root.wiredRow === 2) {
                 if (root.wiredSelectedMethod === "manual" && typeof wiredDnsField !== "undefined" && manualFields.visible) {
@@ -2098,7 +2147,6 @@ Panel {
         else if (t === "n" || t === "N") root.openNmtui()
         else if (t === "h" || t === "H") root.toggleHotspot()
       }
-    }
 
     Column {
       id: column
@@ -2117,8 +2165,8 @@ Panel {
           id: heroIcon
           textFormat: Text.PlainText
           text: root.icon
-          color: root.bar.foreground
-          font.family: root.bar.fontFamily
+          color: root.panelForeground
+          font.family: root.panelFontFamily
           font.pixelSize: Style.font.display
           opacity: root.networkManagerAvailable ? 1.0 : 0.5
           anchors.left: parent.left
@@ -2140,8 +2188,8 @@ Panel {
             tooltipText: (info.type === "wifi" && canShareNetwork(connectedWifiNetwork))
               ? "Show Wi-Fi QR code"
               : (root.hotspotIsRepeater ? "Show Repeater QR code" : "Show Hotspot QR code")
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
+            foreground: root.panelForeground
+            fontFamily: root.panelFontFamily
             iconSize: Style.font.subtitle * 1.5
             horizontalPadding: Style.space(5)
             verticalPadding: Style.space(2)
@@ -2162,8 +2210,8 @@ Panel {
             visible: root.canRunSpeedTest
             iconText: "󰓅"
             tooltipText: "Run a speed test"
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
+            foreground: root.panelForeground
+            fontFamily: root.panelFontFamily
             iconSize: Style.font.subtitle * 1.5
             horizontalPadding: Style.space(5)
             verticalPadding: Style.space(2)
@@ -2180,8 +2228,8 @@ Panel {
             tooltipText: root.hotspotActive
               ? ((root.hotspotIsRepeater ? "Repeater Active (" : "Hotspot Active (") + root.hotspotClients + " connected) - Click to Stop")
               : (root.hotspotEthernetConnected ? "Start Wi-Fi Hotspot (shares Ethernet)" : (root.hotspotWifiConnected && root.hotspotHasCreateAp ? "Start Wi-Fi Repeater" : "Start Wi-Fi Hotspot"))
-            foreground: root.hotspotActive ? Commons.Color.accent : root.bar.foreground
-            fontFamily: root.bar.fontFamily
+            foreground: root.hotspotActive ? Commons.Color.accent : root.panelForeground
+            fontFamily: root.panelFontFamily
             iconSize: Style.font.subtitle * 1.5
             horizontalPadding: Style.space(5)
             verticalPadding: Style.space(2)
@@ -2196,7 +2244,7 @@ Panel {
             visible: root.canToggleWifi
             checked: Networking.wifiEnabled
             hasCursor: root.toggleHeaderHasCursor
-            foreground: root.bar.foreground
+            foreground: root.panelForeground
             Layout.alignment: Qt.AlignVCenter
             onHovered: function(on) { if (on) root.setHeaderCursor(root.toggleHeaderIndex) }
             onToggled: root.toggleNetwork()
@@ -2204,7 +2252,7 @@ Panel {
             PanelToolTip {
               visible: powerSwitch.containsMouse
               text: root.toggleHint
-              fontFamily: root.bar.fontFamily
+              fontFamily: root.panelFontFamily
             }
           }
         }
@@ -2233,8 +2281,8 @@ Panel {
             readonly property string detail: root.headerDetail()
 
             text: heroSsid.detail !== "" ? heroSsid.title + " (" + heroSsid.detail + ")" : heroSsid.title
-            color: root.bar.foreground
-            font.family: root.bar.fontFamily
+            color: root.panelForeground
+            font.family: root.panelFontFamily
             font.pixelSize: Style.font.title
             font.bold: true
             elide: Text.ElideRight
@@ -2255,8 +2303,8 @@ Panel {
               return ""
             }
             visible: text !== ""
-            color: Qt.darker(root.bar.foreground, 1.4)
-            font.family: root.bar.fontFamily
+            color: Qt.darker(root.panelForeground, 1.4)
+            font.family: root.panelFontFamily
             font.pixelSize: Style.font.caption
             font.bold: true
             font.letterSpacing: 1.2
@@ -2285,12 +2333,12 @@ Panel {
           InfoLabel { text: "Ping" }
           DetailValue {
             text: root.formatPingLatency(root.internetPingLatency)
-            color: root.internetPingPacketLoss > 0 ? root.bar.urgent : root.bar.foreground
+            color: root.internetPingPacketLoss > 0 ? root.panelUrgent : root.panelForeground
           }
           InfoLabel { text: "Packet Loss" }
           DetailValue {
             text: root.formatPacketLoss(root.internetPingPacketLoss)
-            color: root.internetPingPacketLoss > 0 ? root.bar.urgent : root.bar.foreground
+            color: root.internetPingPacketLoss > 0 ? root.panelUrgent : root.panelForeground
           }
 
           InfoLabel { text: "Receiving" }
@@ -2320,7 +2368,7 @@ Panel {
 
       // Common DNS provider selection (applies globally to both Wi-Fi and Wired).
       PanelSeparator {
-        foreground: root.bar.foreground
+        foreground: root.panelForeground
       }
 
       Column {
@@ -2329,8 +2377,8 @@ Panel {
 
         PanelSectionHeader {
           text: "DNS PROVIDER"
-          foreground: root.bar.foreground
-          fontFamily: root.bar.fontFamily
+          foreground: root.panelForeground
+          fontFamily: root.panelFontFamily
         }
 
         Row {
@@ -2378,7 +2426,7 @@ Panel {
       // Section tabs (compact single-column organization; extensible for VPN)
       PanelSeparator {
         visible: root.visibleTabs.length > 1
-        foreground: root.bar.foreground
+        foreground: root.panelForeground
       }
 
       Row {
@@ -2399,8 +2447,8 @@ Panel {
             width: tabBar.cellWidth
             text: modelData.label
             fontSize: Style.font.bodySmall
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
+            foreground: root.panelForeground
+            fontFamily: root.panelFontFamily
             horizontalPadding: Style.space(6)
             verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
             bordered: true
@@ -2419,7 +2467,7 @@ Panel {
 
       PanelSeparator {
         visible: root.visibleTabs.length > 0
-        foreground: root.bar.foreground
+        foreground: root.panelForeground
       }
 
       // Tab 1: Wi-Fi (Band and Wi-Fi networks)
@@ -2446,8 +2494,8 @@ Panel {
           PanelSectionHeader {
             id: bandHeader
             text: root.bandSectionTitle
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
+            foreground: root.panelForeground
+            fontFamily: root.panelFontFamily
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
           }
@@ -2461,8 +2509,8 @@ Panel {
             PanelSectionHeader {
               id: bandAutoLabel
               text: "AUTOMATIC"
-              foreground: root.bar.foreground
-              fontFamily: root.bar.fontFamily
+              foreground: root.panelForeground
+              fontFamily: root.panelFontFamily
               anchors.verticalCenter: parent.verticalCenter
             }
 
@@ -2480,7 +2528,7 @@ Panel {
               checked: !root.bandPinned
               busy: root.bandBusy
               hasCursor: root.cursorActive && root.focusSection === "band" && root.bandAutoFocused
-              foreground: root.bar.foreground
+              foreground: root.panelForeground
               onToggled: root.toggleBandAuto()
 
               onHovered: function(isHovered) {
@@ -2495,7 +2543,7 @@ Panel {
                 text: root.bandPinned
                   ? "Let Wi-Fi pick the band"
                   : "Stay on " + root.bandLabel(root.bandCurrent)
-                fontFamily: root.bar.fontFamily
+                fontFamily: root.panelFontFamily
               }
             }
           }
@@ -2557,14 +2605,14 @@ Panel {
       // Wi-Fi networks (only if a Wi-Fi station is available).
       PanelSeparator {
         visible: root.canSelectBand && root.wifiStationAvailable
-        foreground: root.bar.foreground
+        foreground: root.panelForeground
       }
 
       PanelSectionHeader {
         visible: root.wifiStationAvailable && root.scanning
         text: "SCANNING WI-FI…"
-        foreground: root.bar.foreground
-        fontFamily: root.bar.fontFamily
+        foreground: root.panelForeground
+        fontFamily: root.panelFontFamily
       }
 
       // Scrollable network list — cap the height so a busy neighbourhood
@@ -2606,8 +2654,8 @@ Panel {
             PanelSectionHeader {
               visible: sectionTitle !== ""
               text: sectionTitle
-              foreground: root.bar.foreground
-              fontFamily: root.bar.fontFamily
+              foreground: root.panelForeground
+              fontFamily: root.panelFontFamily
               height: visible ? implicitHeight : 0
             }
 
@@ -2643,8 +2691,8 @@ Panel {
             PanelSectionHeader {
               id: hotspotHeader
               text: "WI-FI HOTSPOT"
-              foreground: root.bar.foreground
-              fontFamily: root.bar.fontFamily
+              foreground: root.panelForeground
+              fontFamily: root.panelFontFamily
               anchors.verticalCenter: parent.verticalCenter
             }
 
@@ -2652,7 +2700,7 @@ Panel {
               id: hotspotBadge
               anchors.verticalCenter: parent.verticalCenter
               radius: height / 2
-              color: root.hotspotActive ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.2) : Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.08)
+              color: root.hotspotActive ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.2) : Qt.rgba(root.panelForeground.r, root.panelForeground.g, root.panelForeground.b, 0.08)
               border.color: root.hotspotActive ? Commons.Color.accent : "transparent"
               border.width: 1
               implicitWidth: hotspotBadgeText.implicitWidth + Style.space(12)
@@ -2665,8 +2713,8 @@ Panel {
                 text: root.hotspotActive
                   ? (root.hotspotClients > 0 ? "ACTIVE (" + root.hotspotClients + ")" : "ACTIVE")
                   : "INACTIVE"
-                color: root.hotspotActive ? Commons.Color.accent : Qt.darker(root.bar.foreground, 1.4)
-                font.family: root.bar.fontFamily
+                color: root.hotspotActive ? Commons.Color.accent : Qt.darker(root.panelForeground, 1.4)
+                font.family: root.panelFontFamily
                 font.pixelSize: Style.font.caption
                 font.bold: true
               }
@@ -2689,7 +2737,7 @@ Panel {
                 anchors.centerIn: parent
                 text: "󰤨 REPEATER"
                 color: Commons.Color.accent
-                font.family: root.bar.fontFamily
+                font.family: root.panelFontFamily
                 font.pixelSize: Style.font.caption
                 font.bold: true
               }
@@ -2710,7 +2758,7 @@ Panel {
               checked: root.hotspotActive
               busy: root.hotspotBusy
               hasCursor: root.cursorActive && !root.hotspotInputFocused && root.focusSection === "hotspot" && root.hotspotRow === 0
-              foreground: root.bar.foreground
+              foreground: root.panelForeground
               onToggled: root.toggleHotspot()
 
               onHovered: function(isHovered) {
@@ -2733,7 +2781,7 @@ Panel {
                   }
                   return "Start Wi-Fi Hotspot"
                 }
-                fontFamily: root.bar.fontFamily
+                fontFamily: root.panelFontFamily
               }
             }
           }
@@ -2764,8 +2812,8 @@ Panel {
             }
             return root.hotspotHasCreateAp ? "Standard Wi-Fi Access Point" : "Standard Wi-Fi AP (Install create_ap for repeater and Ethernet sharing)"
           }
-          color: Qt.darker(root.bar.foreground, 1.4)
-          font.family: root.bar.fontFamily
+          color: Qt.darker(root.panelForeground, 1.4)
+          font.family: root.panelFontFamily
           font.pixelSize: Style.font.caption
           wrapMode: Text.WordWrap
           width: parent.width
@@ -2778,7 +2826,7 @@ Panel {
           textFormat: Text.PlainText
           text: "󰀪 The linux-wifi-hotspot package is installed. Its Polkit rule lets any local user run root commands without a password. Remove it: sudo pacman -Rns linux-wifi-hotspot (this plugin only needs create_ap)"
           color: Commons.Color.urgent
-          font.family: root.bar.fontFamily
+          font.family: root.panelFontFamily
           font.pixelSize: Style.font.caption
           wrapMode: Text.WordWrap
           width: parent.width
@@ -2789,7 +2837,7 @@ Panel {
           textFormat: Text.PlainText
           text: root.hotspotStatusMsg
           color: root.hotspotStatusIsError ? Commons.Color.urgent : Commons.Color.accent
-          font.family: root.bar.fontFamily
+          font.family: root.panelFontFamily
           font.pixelSize: Style.font.caption
           wrapMode: Text.WordWrap
           width: parent.width
@@ -2814,8 +2862,8 @@ Panel {
               Text {
                 textFormat: Text.PlainText
                 text: "SSID / NETWORK"
-                color: Qt.darker(root.bar.foreground, 1.4)
-                font.family: root.bar.fontFamily
+                color: Qt.darker(root.panelForeground, 1.4)
+                font.family: root.panelFontFamily
                 font.pixelSize: Style.font.caption
                 font.bold: true
               }
@@ -2823,8 +2871,8 @@ Panel {
               Text {
                 textFormat: Text.PlainText
                 text: Model.displayText(root.hotspotSsid, 32)
-                color: root.bar.foreground
-                font.family: root.bar.fontFamily
+                color: root.panelForeground
+                font.family: root.panelFontFamily
                 font.pixelSize: Style.font.bodySmall
                 font.bold: true
                 elide: Text.ElideRight
@@ -2842,8 +2890,8 @@ Panel {
                   ? (root.hotspotConnectedBand === "a" ? "5 GHz" : "2.4 GHz")
                   : (root.hotspotBand === "a" ? "5 GHz" : "2.4 GHz")
                 text: "PASSWORD (" + activeBand + ")"
-                color: Qt.darker(root.bar.foreground, 1.4)
-                font.family: root.bar.fontFamily
+                color: Qt.darker(root.panelForeground, 1.4)
+                font.family: root.panelFontFamily
                 font.pixelSize: Style.font.caption
                 font.bold: true
               }
@@ -2857,8 +2905,8 @@ Panel {
                   textFormat: Text.PlainText
                   id: hotspotPwdDisplay
                   text: root.hotspotPasswordVisible ? root.hotspotPassword : "••••••••"
-                  color: root.bar.foreground
-                  font.family: root.bar.fontFamily
+                  color: root.panelForeground
+                  font.family: root.panelFontFamily
                   font.pixelSize: Style.font.bodySmall
                   elide: Text.ElideRight
                   anchors.verticalCenter: parent.verticalCenter
@@ -2869,8 +2917,8 @@ Panel {
                   iconText: root.hotspotPasswordVisible ? "󰈈" : "󰈉"
                   tooltipText: root.hotspotPasswordVisible ? "Hide password" : "Show password"
                   fontSize: Style.font.caption
-                  foreground: root.bar.foreground
-                  fontFamily: root.bar.fontFamily
+                  foreground: root.panelForeground
+                  fontFamily: root.panelFontFamily
                   horizontalPadding: Style.space(4)
                   verticalPadding: Style.space(2)
                   anchors.verticalCenter: parent.verticalCenter
@@ -2892,8 +2940,8 @@ Panel {
               iconText: "󰏫"
               tooltipText: "Configure Hotspot SSID, Password, and Band"
               fontSize: Style.font.bodySmall
-              foreground: root.bar.foreground
-              fontFamily: root.bar.fontFamily
+              foreground: root.panelForeground
+              fontFamily: root.panelFontFamily
               horizontalPadding: Style.spacing.controlPaddingX
               verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
               bordered: true
@@ -2916,8 +2964,8 @@ Panel {
               iconText: "󰐲"
               tooltipText: root.hotspotIsRepeater ? "Show Repeater QR code" : "Show Hotspot QR code"
               fontSize: Style.font.bodySmall
-              foreground: root.bar.foreground
-              fontFamily: root.bar.fontFamily
+              foreground: root.panelForeground
+              fontFamily: root.panelFontFamily
               horizontalPadding: Style.spacing.controlPaddingX
               verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
               bordered: true
@@ -2940,8 +2988,8 @@ Panel {
               iconText: "󰏔"
               tooltipText: "Install the verified create_ap script (no GUI, no Polkit rule) for Wi-Fi repeater and Ethernet sharing"
               fontSize: Style.font.bodySmall
-              foreground: root.bar.foreground
-              fontFamily: root.bar.fontFamily
+              foreground: root.panelForeground
+              fontFamily: root.panelFontFamily
               horizontalPadding: Style.spacing.controlPaddingX
               verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
               bordered: true
@@ -2969,8 +3017,8 @@ Panel {
               Text {
                 textFormat: Text.PlainText
                 text: "CONNECTED DEVICES (" + root.hotspotClients + ")"
-                color: Qt.darker(root.bar.foreground, 1.4)
-                font.family: root.bar.fontFamily
+                color: Qt.darker(root.panelForeground, 1.4)
+                font.family: root.panelFontFamily
                 font.pixelSize: Style.font.caption
                 font.bold: true
                 Layout.alignment: Qt.AlignVCenter
@@ -2983,7 +3031,7 @@ Panel {
                 visible: root.hotspotClients > 0
                 text: root.hotspotClients === 1 ? "1 device" : (root.hotspotClients + " devices")
                 color: Commons.Color.accent
-                font.family: root.bar.fontFamily
+                font.family: root.panelFontFamily
                 font.pixelSize: Style.font.caption
                 font.bold: true
                 Layout.alignment: Qt.AlignVCenter
@@ -2995,10 +3043,10 @@ Panel {
               visible: root.hotspotClients === 0
               width: parent.width
               height: Style.space(28)
-              color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.03)
+              color: Qt.rgba(root.panelForeground.r, root.panelForeground.g, root.panelForeground.b, 0.03)
               radius: Style.cornerRadius
               border.width: 1
-              border.color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.06)
+              border.color: Qt.rgba(root.panelForeground.r, root.panelForeground.g, root.panelForeground.b, 0.06)
 
               Row {
                 anchors.centerIn: parent
@@ -3007,8 +3055,8 @@ Panel {
                 Text {
                   textFormat: Text.PlainText
                   text: "󰤮"
-                  color: Qt.darker(root.bar.foreground, 2.0)
-                  font.family: root.bar.fontFamily
+                  color: Qt.darker(root.panelForeground, 2.0)
+                  font.family: root.panelFontFamily
                   font.pixelSize: Style.font.caption
                   anchors.verticalCenter: parent.verticalCenter
                 }
@@ -3016,8 +3064,8 @@ Panel {
                 Text {
                   textFormat: Text.PlainText
                   text: "Waiting for devices to connect..."
-                  color: Qt.darker(root.bar.foreground, 1.8)
-                  font.family: root.bar.fontFamily
+                  color: Qt.darker(root.panelForeground, 1.8)
+                  font.family: root.panelFontFamily
                   font.pixelSize: Style.font.caption
                   font.italic: true
                   anchors.verticalCenter: parent.verticalCenter
@@ -3032,10 +3080,10 @@ Panel {
               Rectangle {
                 width: parent.width
                 height: clientRow.implicitHeight + Style.space(12)
-                color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.04)
+                color: Qt.rgba(root.panelForeground.r, root.panelForeground.g, root.panelForeground.b, 0.04)
                 radius: Style.cornerRadius
                 border.width: 1
-                border.color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.08)
+                border.color: Qt.rgba(root.panelForeground.r, root.panelForeground.g, root.panelForeground.b, 0.08)
 
                 RowLayout {
                   id: clientRow
@@ -3060,7 +3108,7 @@ Panel {
                       return "󰛇"
                     }
                     color: Commons.Color.accent
-                    font.family: root.bar.fontFamily
+                    font.family: root.panelFontFamily
                     font.pixelSize: Style.font.subtitle
                     Layout.alignment: Qt.AlignVCenter
                   }
@@ -3073,8 +3121,8 @@ Panel {
                     Text {
                       textFormat: Text.PlainText
                       text: Model.displayText(modelData.name || modelData.ip || modelData.mac, 64)
-                      color: root.bar.foreground
-                      font.family: root.bar.fontFamily
+                      color: root.panelForeground
+                      font.family: root.panelFontFamily
                       font.pixelSize: Style.font.bodySmall
                       font.bold: true
                       elide: Text.ElideRight
@@ -3084,8 +3132,8 @@ Panel {
                     Text {
                       textFormat: Text.PlainText
                       text: (modelData.ip ? (modelData.ip + "  ·  ") : "") + modelData.mac
-                      color: Qt.darker(root.bar.foreground, 1.5)
-                      font.family: root.bar.fontFamily
+                      color: Qt.darker(root.panelForeground, 1.5)
+                      font.family: root.panelFontFamily
                       font.pixelSize: Style.font.caption
                       elide: Text.ElideRight
                       Layout.fillWidth: true
@@ -3112,15 +3160,15 @@ Panel {
                           return "󰤟"
                         }
                         color: Commons.Color.accent
-                        font.family: root.bar.fontFamily
+                        font.family: root.panelFontFamily
                         font.pixelSize: Style.font.caption
                       }
 
                       Text {
                         textFormat: Text.PlainText
                         text: (modelData.signal !== null && modelData.signal !== undefined) ? (modelData.signal + " dBm") : ""
-                        color: Qt.darker(root.bar.foreground, 1.3)
-                        font.family: root.bar.fontFamily
+                        color: Qt.darker(root.panelForeground, 1.3)
+                        font.family: root.panelFontFamily
                         font.pixelSize: Style.font.caption
                         font.bold: true
                       }
@@ -3130,8 +3178,8 @@ Panel {
                       textFormat: Text.PlainText
                       visible: !!(modelData.txBitrate || modelData.connectedTime)
                       text: modelData.txBitrate ? modelData.txBitrate : (modelData.connectedTime ? ("up " + modelData.connectedTime) : "")
-                      color: Qt.darker(root.bar.foreground, 1.6)
-                      font.family: root.bar.fontFamily
+                      color: Qt.darker(root.panelForeground, 1.6)
+                      font.family: root.panelFontFamily
                       font.pixelSize: Style.font.caption
                       Layout.alignment: Qt.AlignRight
                     }
@@ -3156,8 +3204,8 @@ Panel {
             Text {
               textFormat: Text.PlainText
               text: "HOTSPOT SSID (NAME)"
-              color: Qt.darker(root.bar.foreground, 1.4)
-              font.family: root.bar.fontFamily
+              color: Qt.darker(root.panelForeground, 1.4)
+              font.family: root.panelFontFamily
               font.pixelSize: Style.font.caption
               font.bold: true
             }
@@ -3167,17 +3215,12 @@ Panel {
               maximumLength: 32
               width: parent.width
               text: root.hotspotDraftSsid
-              font.family: root.bar.fontFamily
+              font.family: root.panelFontFamily
               font.pixelSize: Style.font.bodySmall
-              color: root.bar.foreground
-              padding: Style.space(6)
+              foreground: root.panelForeground
+              horizontalPadding: Style.spacing.controlGap
+              verticalPadding: Style.spacing.controlPaddingY
               placeholderText: "e.g. Omarchy-Hotspot"
-              background: Rectangle {
-                radius: Style.cornerRadius
-                color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.08)
-                border.color: hotspotSsidField.activeFocus ? Commons.Color.accent : Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.2)
-                border.width: 1
-              }
               onTextChanged: root.hotspotDraftSsid = text
               onActiveFocusChanged: root.hotspotInputFocused = activeFocus
               Keys.onPressed: function(event) {
@@ -3202,8 +3245,8 @@ Panel {
             Text {
               textFormat: Text.PlainText
               text: "WPA2 PASSPHRASE (MIN 8 CHARS)"
-              color: Qt.darker(root.bar.foreground, 1.4)
-              font.family: root.bar.fontFamily
+              color: Qt.darker(root.panelForeground, 1.4)
+              font.family: root.panelFontFamily
               font.pixelSize: Style.font.caption
               font.bold: true
             }
@@ -3212,19 +3255,15 @@ Panel {
               id: hotspotPasswordField
               maximumLength: 63
               width: parent.width
+              password: true
+              revealed: root.hotspotPasswordVisible
               text: root.hotspotDraftPassword
-              font.family: root.bar.fontFamily
+              font.family: root.panelFontFamily
               font.pixelSize: Style.font.bodySmall
-              color: root.bar.foreground
-              padding: Style.space(6)
+              foreground: root.panelForeground
+              horizontalPadding: Style.spacing.controlGap
+              verticalPadding: Style.spacing.controlPaddingY
               placeholderText: "Min 8 characters"
-              echoMode: root.hotspotPasswordVisible ? TextInput.Normal : TextInput.Password
-              background: Rectangle {
-                radius: Style.cornerRadius
-                color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.08)
-                border.color: hotspotPasswordField.activeFocus ? Commons.Color.accent : Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.2)
-                border.width: 1
-              }
               onTextChanged: root.hotspotDraftPassword = text
               onActiveFocusChanged: root.hotspotInputFocused = activeFocus
               Keys.onPressed: function(event) {
@@ -3262,8 +3301,8 @@ Panel {
                 ? "Locked: Single-radio card must mirror your active " + hotspotBandRow.lockedBandName + " Wi-Fi connection"
                 : "2.4 GHz band (maximum compatibility)"
               fontSize: Style.font.bodySmall
-              foreground: root.bar.foreground
-              fontFamily: root.bar.fontFamily
+              foreground: root.panelForeground
+              fontFamily: root.panelFontFamily
               horizontalPadding: Style.spacing.controlPaddingX
               verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
               bordered: true
@@ -3282,8 +3321,8 @@ Panel {
                 ? "Locked: Single-radio card must mirror your active " + hotspotBandRow.lockedBandName + " Wi-Fi connection"
                 : "5 GHz band (faster throughput)"
               fontSize: Style.font.bodySmall
-              foreground: root.bar.foreground
-              fontFamily: root.bar.fontFamily
+              foreground: root.panelForeground
+              fontFamily: root.panelFontFamily
               horizontalPadding: Style.spacing.controlPaddingX
               verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
               bordered: true
@@ -3306,7 +3345,7 @@ Panel {
               textFormat: Text.PlainText
               text: "󰤨"
               color: Commons.Color.accent
-              font.family: root.bar.fontFamily
+              font.family: root.panelFontFamily
               font.pixelSize: Style.font.caption
               anchors.verticalCenter: parent.verticalCenter
             }
@@ -3316,8 +3355,8 @@ Panel {
               width: parent.width - Style.space(18)
               wrapMode: Text.WordWrap
               text: "Locked to " + (root.hotspotConnectedBand === "a" ? "5 GHz" : "2.4 GHz") + " · Single-radio repeaters must mirror your active Wi-Fi band."
-              color: Qt.darker(root.bar.foreground, 1.4)
-              font.family: root.bar.fontFamily
+              color: Qt.darker(root.panelForeground, 1.4)
+              font.family: root.panelFontFamily
               font.pixelSize: Style.font.caption
               anchors.verticalCenter: parent.verticalCenter
             }
@@ -3335,8 +3374,8 @@ Panel {
               width: parent.cellWidth
               text: "Save & Apply"
               fontSize: Style.font.bodySmall
-              foreground: root.bar.foreground
-              fontFamily: root.bar.fontFamily
+              foreground: root.panelForeground
+              fontFamily: root.panelFontFamily
               horizontalPadding: Style.spacing.controlPaddingX
               verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
               bordered: true
@@ -3357,8 +3396,8 @@ Panel {
               width: parent.cellWidth
               text: "Cancel"
               fontSize: Style.font.bodySmall
-              foreground: root.bar.foreground
-              fontFamily: root.bar.fontFamily
+              foreground: root.panelForeground
+              fontFamily: root.panelFontFamily
               horizontalPadding: Style.spacing.controlPaddingX
               verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
               bordered: true
@@ -3390,8 +3429,8 @@ Panel {
           PanelSectionHeader {
             id: wiredHeader
             text: "WIRED CONNECTION"
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
+            foreground: root.panelForeground
+            fontFamily: root.panelFontFamily
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
           }
@@ -3402,8 +3441,8 @@ Panel {
             iconText: "󰆍"
             tooltipText: "Open NetworkManager TUI (nmtui) [N]"
             fontSize: Style.font.caption
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
+            foreground: root.panelForeground
+            fontFamily: root.panelFontFamily
             horizontalPadding: Style.space(6)
             verticalPadding: Style.space(2)
             anchors.right: parent.right
@@ -3419,26 +3458,57 @@ Panel {
           }
         }
 
-        Text {
-          textFormat: Text.PlainText
-          text: (root.wiredConnectionName ? Model.displayText(root.wiredConnectionName, 48) : "Wired connection 1") +
-                (root.wiredDeviceName ? "  •  " + root.wiredDeviceName : "")
-          color: Qt.darker(root.bar.foreground, 1.4)
-          font.family: root.bar.fontFamily
-          font.pixelSize: Style.font.caption
-          font.bold: true
-          visible: text !== ""
+        Column {
+          visible: !root.hasWiredHardware
+          width: parent.width
+          spacing: Style.space(4)
+
+          Text {
+            textFormat: Text.PlainText
+            width: parent.width
+            text: "No Ethernet adapter detected"
+            color: root.panelForeground
+            font.family: root.panelFontFamily
+            font.pixelSize: Style.font.bodySmall
+            font.bold: true
+          }
+
+          Text {
+            textFormat: Text.PlainText
+            width: parent.width
+            wrapMode: Text.WordWrap
+            text: "Connect a wired adapter to configure IPv4 settings."
+            color: Qt.darker(root.panelForeground, 1.4)
+            font.family: root.panelFontFamily
+            font.pixelSize: Style.font.caption
+          }
         }
 
-        Text {
-          textFormat: Text.PlainText
-          text: "IPv4 CONFIGURATION"
-          color: root.bar.foreground
-          font.family: root.bar.fontFamily
-          font.pixelSize: Style.font.caption
-          font.bold: true
-          opacity: 0.7
-        }
+        Column {
+          visible: root.hasWiredHardware
+          width: parent.width
+          spacing: Style.space(8)
+
+          Text {
+            textFormat: Text.PlainText
+            text: (root.wiredConnectionName ? Model.displayText(root.wiredConnectionName, 48) : "Wired connection 1") +
+                  (root.wiredDeviceName ? "  •  " + root.wiredDeviceName : "")
+            color: Qt.darker(root.panelForeground, 1.4)
+            font.family: root.panelFontFamily
+            font.pixelSize: Style.font.caption
+            font.bold: true
+            visible: text !== ""
+          }
+
+          Text {
+            textFormat: Text.PlainText
+            text: "IPv4 CONFIGURATION"
+            color: root.panelForeground
+            font.family: root.panelFontFamily
+            font.pixelSize: Style.font.caption
+            font.bold: true
+            opacity: 0.7
+          }
 
         Row {
           id: wiredMethodRow
@@ -3453,8 +3523,8 @@ Panel {
             text: "<Automatic>"
             tooltipText: "IPv4 Automatic (DHCP)"
             fontSize: Style.font.bodySmall
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
+            foreground: root.panelForeground
+            fontFamily: root.panelFontFamily
             horizontalPadding: Style.spacing.controlPaddingX
             verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
             bordered: true
@@ -3478,8 +3548,8 @@ Panel {
             text: "<Manual>"
             tooltipText: "IPv4 Manual (Static IP)"
             fontSize: Style.font.bodySmall
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
+            foreground: root.panelForeground
+            fontFamily: root.panelFontFamily
             horizontalPadding: Style.spacing.controlPaddingX
             verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
             bordered: true
@@ -3511,8 +3581,8 @@ Panel {
             Text {
               textFormat: Text.PlainText
               text: "Addresses"
-              color: root.bar.foreground
-              font.family: root.bar.fontFamily
+              color: root.panelForeground
+              font.family: root.panelFontFamily
               font.pixelSize: Style.font.bodySmall
               opacity: 0.8
             }
@@ -3523,7 +3593,7 @@ Panel {
               width: parent.width
               placeholderText: "e.g. 192.168.1.50/24"
               text: root.wiredAddresses
-              foreground: root.bar.foreground
+              foreground: root.panelForeground
               onTextChanged: {
                 if (text !== root.wiredAddresses) {
                   root.wiredAddresses = text
@@ -3573,8 +3643,8 @@ Panel {
             Text {
               textFormat: Text.PlainText
               text: "Gateway"
-              color: root.bar.foreground
-              font.family: root.bar.fontFamily
+              color: root.panelForeground
+              font.family: root.panelFontFamily
               font.pixelSize: Style.font.bodySmall
               opacity: 0.8
             }
@@ -3585,7 +3655,7 @@ Panel {
               width: parent.width
               placeholderText: "e.g. 192.168.1.1"
               text: root.wiredGateway
-              foreground: root.bar.foreground
+              foreground: root.panelForeground
               onTextChanged: {
                 if (text !== root.wiredGateway) {
                   root.wiredGateway = text
@@ -3621,8 +3691,8 @@ Panel {
             Text {
               textFormat: Text.PlainText
               text: "DNS servers"
-              color: root.bar.foreground
-              font.family: root.bar.fontFamily
+              color: root.panelForeground
+              font.family: root.panelFontFamily
               font.pixelSize: Style.font.bodySmall
               opacity: 0.8
             }
@@ -3633,7 +3703,7 @@ Panel {
               width: parent.width
               placeholderText: "e.g. 1.1.1.1, 8.8.8.8"
               text: root.wiredDns
-              foreground: root.bar.foreground
+              foreground: root.panelForeground
               onTextChanged: {
                 if (text !== root.wiredDns) {
                   root.wiredDns = text
@@ -3686,8 +3756,8 @@ Panel {
               iconText: root.wiredBusy ? "󰔟" : "󰄬"
               enabled: !root.wiredBusy && root.wiredAddresses.trim() !== ""
               fontSize: Style.font.bodySmall
-              foreground: root.bar.foreground
-              fontFamily: root.bar.fontFamily
+              foreground: root.panelForeground
+              fontFamily: root.panelFontFamily
               bordered: true
               horizontalPadding: Style.spacing.controlPaddingX
               verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
@@ -3708,8 +3778,8 @@ Panel {
               iconText: "󰅖"
               enabled: !root.wiredBusy
               fontSize: Style.font.bodySmall
-              foreground: root.bar.foreground
-              fontFamily: root.bar.fontFamily
+              foreground: root.panelForeground
+              fontFamily: root.panelFontFamily
               bordered: true
               horizontalPadding: Style.spacing.controlPaddingX
               verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
@@ -3729,8 +3799,8 @@ Panel {
               visible: text !== ""
               textFormat: Text.PlainText
               text: root.wiredStatusMsg
-              color: root.wiredStatusIsError ? root.bar.urgent : root.bar.foreground
-              font.family: root.bar.fontFamily
+              color: root.wiredStatusIsError ? root.panelUrgent : root.panelForeground
+              font.family: root.panelFontFamily
               font.pixelSize: Style.font.caption
               anchors.verticalCenter: parent.verticalCenter
               elide: Text.ElideRight
@@ -3742,8 +3812,8 @@ Panel {
           textFormat: Text.PlainText
           visible: root.wiredSelectedMethod === "auto"
           text: root.wiredMethod === "auto" ? "Using DHCP automatically" : "Changed to Automatic. Click Apply to save."
-          color: Qt.darker(root.bar.foreground, 1.4)
-          font.family: root.bar.fontFamily
+          color: Qt.darker(root.panelForeground, 1.4)
+          font.family: root.panelFontFamily
           font.pixelSize: Style.font.caption
         }
 
@@ -3754,8 +3824,8 @@ Panel {
           iconText: "󰄬"
           enabled: !root.wiredBusy
           fontSize: Style.font.bodySmall
-          foreground: root.bar.foreground
-          fontFamily: root.bar.fontFamily
+          foreground: root.panelForeground
+          fontFamily: root.panelFontFamily
           bordered: true
           horizontalPadding: Style.spacing.controlPaddingX
           verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
@@ -3768,7 +3838,9 @@ Panel {
           }
           onClicked: root.applyWired("auto")
         }
+        }
       }
+    }
     }
   }
 
@@ -3784,8 +3856,8 @@ Panel {
     text: root.bandLabel(band)
     tooltipText: root.bandTooltip(band)
     fontSize: Style.font.bodySmall
-    foreground: root.bar.foreground
-    fontFamily: root.bar.fontFamily
+    foreground: root.panelForeground
+    fontFamily: root.panelFontFamily
     horizontalPadding: Style.spacing.controlPaddingX
     verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
     bordered: true
@@ -3815,8 +3887,8 @@ Panel {
 
     text: provider
     fontSize: Style.font.bodySmall
-    foreground: root.bar.foreground
-    fontFamily: root.bar.fontFamily
+    foreground: root.panelForeground
+    fontFamily: root.panelFontFamily
     horizontalPadding: Style.spacing.controlPaddingX
     verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
     bordered: true
@@ -3857,7 +3929,7 @@ Panel {
 
     hasCursor: root.cursorActive && isSelected && !root.wifiActionFocused
     current: isConnected
-    foreground: root.bar.foreground
+    foreground: root.panelForeground
     fill: root.hoverFill
     currentFill: root.selectedFill
     // Gate on the matching *Kind/*Reason being non-empty so a hidden-SSID
@@ -3911,10 +3983,10 @@ Panel {
     }
 
     readonly property color statusColor: {
-      if (isFailed) return root.bar.urgent
-      if (isBusy) return root.bar.foreground
-      if (isConnected) return root.bar.foreground
-      return Qt.darker(root.bar.foreground, 1.5)
+      if (isFailed) return root.panelUrgent
+      if (isBusy) return root.panelForeground
+      if (isConnected) return root.panelForeground
+      return Qt.darker(root.panelForeground, 1.5)
     }
 
     implicitHeight: rowBody.implicitHeight + (isPasswordOpen ? passwordPanel.implicitHeight + Style.spacing.md : 0)
@@ -3969,7 +4041,7 @@ Panel {
         textFormat: Text.PlainText
         text: row.net ? root.wifiIconFor(row.net.signal) : ""
         color: row.statusColor
-        font.family: root.bar.fontFamily
+        font.family: root.panelFontFamily
         font.pixelSize: Style.font.title
         anchors.left: parent.left
         anchors.verticalCenter: parent.verticalCenter
@@ -3994,16 +4066,16 @@ Panel {
           anchors.verticalCenter: parent.verticalCenter
           horizontalAlignment: Text.AlignHCenter
           text: row.forgetVisible ? "󰅙" : "󰌾"
-          color: row.forgetVisible ? root.bar.urgent : Qt.darker(root.bar.foreground, 1.4)
-          font.family: root.bar.fontFamily
+          color: row.forgetVisible ? root.panelUrgent : Qt.darker(root.panelForeground, 1.4)
+          font.family: root.panelFontFamily
           font.pixelSize: Style.font.subtitle
         }
 
         BorderSurface {
           anchors.fill: parent
           visible: row.forgetFocused
-          color: Style.hoverFillFor(root.bar.urgent, root.bar.urgent)
-          borderSpec: Border.controlSpec("hover-cursor", root.bar.urgent, root.bar.urgent)
+          color: Style.hoverFillFor(root.panelUrgent, root.panelUrgent)
+          borderSpec: Border.controlSpec("hover-cursor", root.panelUrgent, root.panelUrgent)
           radius: Style.cornerRadius
           z: -1
         }
@@ -4022,7 +4094,7 @@ Panel {
         PanelToolTip {
           visible: rightMouse.containsMouse || row.forgetFocused
           text: "Forget network"
-          fontFamily: root.bar.fontFamily
+          fontFamily: root.panelFontFamily
         }
       }
 
@@ -4038,8 +4110,8 @@ Panel {
         Text {
           textFormat: Text.PlainText
           text: row.net ? (Model.displayText(row.net.ssid) || "Hidden") : ""
-          color: root.bar.foreground
-          font.family: root.bar.fontFamily
+          color: root.panelForeground
+          font.family: root.panelFontFamily
           font.pixelSize: Style.font.body
           elide: Text.ElideRight
           width: parent.width
@@ -4055,7 +4127,7 @@ Panel {
           visible: row.statusText !== ""
           height: visible ? implicitHeight : 0
           color: row.statusColor
-          font.family: root.bar.fontFamily
+          font.family: root.panelFontFamily
           font.pixelSize: Style.font.caption
           elide: Text.ElideRight
           width: parent.width
@@ -4103,7 +4175,7 @@ Panel {
         placeholderText: "Identity (username or user@realm)"
         font.family: Style.font.family
         font.pixelSize: Style.font.body
-        foreground: root.bar.foreground
+        foreground: root.panelForeground
         horizontalPadding: Style.spacing.controlGap
         verticalPadding: Style.spacing.controlPaddingY
         enabled: !row.isBusy
@@ -4136,7 +4208,7 @@ Panel {
         placeholderText: "Server domain, required (e.g. radius.example.com)"
         font.family: Style.font.family
         font.pixelSize: Style.font.body
-        foreground: root.bar.foreground
+        foreground: root.panelForeground
         horizontalPadding: Style.spacing.controlGap
         verticalPadding: Style.spacing.controlPaddingY
         enabled: !row.isBusy
@@ -4169,7 +4241,7 @@ Panel {
         placeholderText: "Passphrase"
         font.family: Style.font.family
         font.pixelSize: Style.font.body
-        foreground: root.bar.foreground
+        foreground: root.panelForeground
         horizontalPadding: Style.spacing.controlGap
         verticalPadding: Style.spacing.controlPaddingY
         enabled: !row.isBusy
@@ -4213,8 +4285,8 @@ Panel {
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         height: Style.spacing.controlHeight
-        color: Style.normalFillFor(root.bar.foreground)
-        borderSpec: Border.controlSpec("normal", root.bar.foreground, Commons.Color.accent)
+        color: Style.normalFillFor(root.panelForeground)
+        borderSpec: Border.controlSpec("normal", root.panelForeground, Commons.Color.accent)
         radius: Style.cornerRadius
 
         Text {
@@ -4223,8 +4295,8 @@ Panel {
           horizontalAlignment: Text.AlignHCenter
           verticalAlignment: Text.AlignVCenter
           text: row.isFailed ? "Wrong password" : "Connecting..."
-          color: row.isFailed ? root.bar.urgent : root.bar.foreground
-          font.family: root.bar.fontFamily
+          color: row.isFailed ? root.panelUrgent : root.panelForeground
+          font.family: root.panelFontFamily
           font.pixelSize: Style.font.bodySmall
         }
       }
@@ -4240,8 +4312,8 @@ Panel {
         enabled: row.net && pwField.text.length > 0 && (!row.isEnterprise || (idField.text.length > 0 && Model.isValidServerDomain(domainField.text.trim())))
         iconText: "󰄬"
         tooltipText: "Connect"
-        foreground: root.bar.foreground
-        fontFamily: root.bar.fontFamily
+        foreground: root.panelForeground
+        fontFamily: root.panelFontFamily
         onClicked: row.submitCredentials()
       }
     }
@@ -4267,22 +4339,22 @@ Panel {
     PanelToolTip {
       visible: valueMouse.enabled && valueMouse.containsMouse
       text: tooltipText
-      fontFamily: root.bar.fontFamily
+      fontFamily: root.panelFontFamily
     }
   }
 
   component InfoLabel: Text {
     textFormat: Text.PlainText
-    color: root.bar.foreground
+    color: root.panelForeground
     opacity: 0.6
-    font.family: root.bar.fontFamily
+    font.family: root.panelFontFamily
     font.pixelSize: Style.font.bodySmall
   }
 
   component InfoValue: Text {
     textFormat: Text.PlainText
-    color: root.bar.foreground
-    font.family: root.bar.fontFamily
+    color: root.panelForeground
+    font.family: root.panelFontFamily
     font.pixelSize: Style.font.bodySmall
   }
 
@@ -4401,7 +4473,7 @@ Panel {
             textFormat: Text.PlainText
             visible: !root.hotspotQrLoading && root.hotspotQrError !== ""
             text: root.hotspotQrError
-            color: "#ff6b6b"
+            color: Commons.Color.urgent
             font.family: Style.font.family
             font.pixelSize: Style.font.bodySmall
             wrapMode: Text.Wrap
