@@ -30,11 +30,12 @@
    - Removed silent `|| true` failure swallowing on `wiredApplyScript` activation and `hotspotApplyScript` profile updates, `con down`, and Polkit `create-ap-root stop`.
 2. **QR Quote Escaping Fix (`Model.js`)**:
    - Fixed bash parameter expansion in `escape_wifi_qr` (`hotspotQrScript`) so `"` characters in SSIDs or passphrases are escaped cleanly in `WIFI:T:WPA;...;;` QR payloads.
-3. **Panel Lifecycle, Clipboard EOF, & Timeouts (`Panel.qml`)**:
-   - Prevented in-flight `hotspotProc` responses arriving after closure from restoring cleared `hotspotPassword` state (`root.opened || root.hotspotQrOpen`).
+3. **Panel Lifecycle, Clipboard EOF, QR Overlay & Timeouts (`Panel.qml`)**:
+   - Prevented in-flight `hotspotProc` responses arriving after closure from restoring cleared `hotspotPassword` state (`root.opened || root.hotspotQrOpen`), and set `root.hotspotQrOpen = true` before `root.close()` inside `summonHotspotQr()` so opening the QR overlay preserves `hotspotPassword` and displays the reveal/copy controls.
    - Updated `clipboardProc` / `copyToClipboard` to reject overlapping runs and clear `stdinEnabled = false` after writing so `wl-copy` receives EOF cleanly.
    - Bounded `wiredProc` and `hotspotProc` with `timeout 10s`.
    - Removed unused dead property `headerHasDisconnect`.
+   - Updated `preview.png` and `screenshots/` (`panel.png`, `hotspot.png`, `hotspot_edit.png`, `wired.png`) to match the compact tabbed UI.
 4. **Performance & Subprocess Hygiene (`Model.js`)**:
    - Consolidated `wiredQueryScript` property reads into one `nmcli -g` query, reduced Polkit action scanning to `grep -lZE`, and replaced awk `"cat " ...` shell interpolation with direct awk file `getline`.
 5. **Marketplace Validation, CI, Tests, & Documentation**:

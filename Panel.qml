@@ -1403,11 +1403,14 @@ Panel {
   }
 
   function summonHotspotQr() {
-    root.close()
     root.hotspotQrOpen = true
+    root.close()
     root.hotspotExpectedStop = false
     root.hotspotOverlayPasswordVisible = false
     root.hotspotPasswordCopied = false
+    if (root.hotspotPassword === "") {
+      root.refreshHotspot()
+    }
     root.generateHotspotQr()
     Qt.callLater(function() {
       if (root.hotspotQrOpen && hotspotKeyCatcher) {

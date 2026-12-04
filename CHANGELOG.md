@@ -14,8 +14,9 @@ This minor release prepares `community.network` for Omarchy Plugin Marketplace u
 - Single-line `pkexec bash -s create-ap-root <start|stop>` invocation so Polkit prompts never leak multi-line shell code or paths needlessly.
 - Qt 6.12 / Omarchy 4.5+ & 4.6+ compatibility (`import qs.Commons as Commons`, `Commons.Color.*`).
 - Bounded Wayland clipboard paste (`timeout 1 wl-paste | head -c 2048`), sanitized SSID `displayText`, enforced `Text.PlainText` rendering, and capped `TextField` `maximumLength`.
-- Prevent late `hotspotProc` responses from restoring cleared plaintext hotspot PSKs after panel and QR overlay closure.
+- Prevent late `hotspotProc` responses from restoring cleared plaintext hotspot PSKs after panel and QR overlay closure, and set `hotspotQrOpen` before `close()` in `summonHotspotQr()` so opening the QR overlay preserves the reveal/copy password row.
 - Fix bash parameter-expansion quote escaping in `escape_wifi_qr` (`hotspotQrScript`) so double quotes inside SSIDs or passphrases are escaped properly in `WIFI:` QR payloads.
+- Update `preview.png` and `screenshots/` assets (`panel.png`, `hotspot.png`, `hotspot_edit.png`, `wired.png`) to reflect the compact 3-tab UI.
 
 ### Reliability & UI
 - Organize panel into compact `Wi-Fi`, `Hotspot`, and `Wired` tabs with a persistent common `DNS PROVIDER` selector across Wi-Fi and Wired modes.

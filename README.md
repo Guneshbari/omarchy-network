@@ -7,14 +7,20 @@ A compact, keyboard-driven Network bar widget and management popup for the [Omar
 <details>
 <summary><b>📸 See additional screenshots</b></summary>
 
-### Network Panel
+### Network Panel (Wi-Fi Tab)
 ![Network Panel](screenshots/panel.png)
 
-### Centered Hotspot / Repeater QR Code Sharing
-![Hotspot QR Sharing Modal](screenshots/hotspot_qr.png)
+### Hotspot / Repeater Tab
+![Hotspot Tab](screenshots/hotspot.png)
 
 ### Hotspot SSID, Password & Band Configuration
 ![Hotspot Configuration](screenshots/hotspot_edit.png)
+
+### Wired Ethernet IPv4 Configuration Tab
+![Wired Ethernet Tab](screenshots/wired.png)
+
+### Centered Hotspot / Repeater QR Code Sharing
+![Hotspot QR Sharing Modal](screenshots/hotspot_qr.png)
 
 </details>
 
