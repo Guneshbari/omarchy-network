@@ -104,6 +104,7 @@ Panel {
   property string domainText: ""
 
   // Wired connection state
+  property string wiredConnectionUuid: ""
   property string wiredConnectionName: "Wired connection 1"
   property string wiredDeviceName: ""
   property string wiredMethod: "auto"
@@ -126,6 +127,7 @@ Panel {
 
   // Hotspot state
   property bool hasHotspotSupport: true
+  property string hotspotUuid: ""
   property string hotspotName: "Hotspot"
   property string hotspotSsid: "Omarchy-Hotspot"
   property string hotspotPassword: ""
@@ -196,7 +198,6 @@ Panel {
     return list
   }
   readonly property bool canDisconnect: !!connectedWifiNetwork
-  readonly property bool headerHasDisconnect: false
   readonly property bool canShareWifi: (info.type === "wifi" && canShareNetwork(connectedWifiNetwork)) || root.hotspotActive
   // The hero switch is the Wi-Fi radio, so it only exists when there is a
   // radio to switch. On a wired box it would otherwise sit there reading
@@ -725,12 +726,16 @@ Panel {
     property string textToCopy: ""
     property bool sensitive: false
     command: sensitive ? ["wl-copy", "--trim-newline", "--sensitive"] : ["wl-copy", "--trim-newline"]
-    stdinEnabled: true
+    stdinEnabled: false
     onStarted: {
       write(textToCopy)
       textToCopy = ""
+      stdinEnabled = false
     }
-    onExited: textToCopy = ""
+    onExited: {
+      textToCopy = ""
+      stdinEnabled = false
+    }
   }
 
   // ---- Bounded clipboard paste -------------------------------------------------
@@ -821,9 +826,10 @@ Panel {
   }
 
   function copyToClipboard(value, sensitive) {
-    if (!value) return
+    if (!value || clipboardProc.running) return
     clipboardProc.sensitive = !!sensitive
     clipboardProc.textToCopy = String(value)
+    clipboardProc.stdinEnabled = true
     clipboardProc.running = true
   }
 
@@ -1098,6 +1104,7 @@ Panel {
     try {
       var data = JSON.parse(raw.trim())
       if (data && data.name) {
+        root.wiredConnectionUuid = data.uuid || ""
         root.wiredConnectionName = data.name
         root.wiredDeviceName = data.device || ""
         root.wiredMethod = data.method || "auto"
@@ -1116,7 +1123,7 @@ Panel {
 
   function refreshWired() {
     if (!wiredProc.running) {
-      wiredProc.command = ["bash", "-c", Model.wiredQueryScript]
+      wiredProc.command = ["timeout", "10s", "bash", "-c", Model.wiredQueryScript]
       wiredProc.running = true
     }
   }
@@ -1194,7 +1201,8 @@ Panel {
       targetMethod,
       root.wiredAddresses,
       root.wiredGateway,
-      root.wiredDns
+      root.wiredDns,
+      root.wiredConnectionUuid || ""
     ]
     wiredApplyProc.running = true
     root.wiredFormDirty = false
@@ -1234,11 +1242,13 @@ Panel {
     try {
       var data = JSON.parse(raw.trim())
       if (data) {
+        var keepSecret = root.opened || root.hotspotQrOpen
         root.hasHotspotSupport = !!data.hasAp
         root.hotspotInsecurePackage = !!data.insecureWihotspot
+        root.hotspotUuid = data.uuid || ""
         root.hotspotName = data.name || "Hotspot"
         root.hotspotSsid = data.ssid || "Omarchy-Hotspot"
-        root.hotspotPassword = data.password || ""
+        root.hotspotPassword = keepSecret ? (data.password || "") : ""
         root.hotspotBand = data.band || "bg"
         root.hotspotActive = !!data.active
         root.hotspotDevice = data.device || ""
@@ -1271,7 +1281,7 @@ Panel {
 
   function refreshHotspot() {
     if (!hotspotProc.running) {
-      hotspotProc.command = ["bash", "-c", Model.hotspotQueryScript]
+      hotspotProc.command = ["timeout", "10s", "bash", "-c", Model.hotspotQueryScript]
       hotspotProc.running = true
     }
   }
@@ -1292,7 +1302,8 @@ Panel {
       "toggle",
       root.hotspotName || "Hotspot",
       root.hotspotSsid || "Omarchy-Hotspot",
-      effectiveBand
+      effectiveBand,
+      root.hotspotUuid || ""
     ]
     hotspotApplyProc.running = true
   }
@@ -1347,7 +1358,8 @@ Panel {
       "save",
       root.hotspotName || "Hotspot",
       draftSsid,
-      effectiveBand
+      effectiveBand,
+      root.hotspotUuid || ""
     ]
     hotspotApplyProc.running = true
   }
@@ -1391,11 +1403,14 @@ Panel {
   }
 
   function summonHotspotQr() {
-    root.close()
     root.hotspotQrOpen = true
+    root.close()
     root.hotspotExpectedStop = false
     root.hotspotOverlayPasswordVisible = false
     root.hotspotPasswordCopied = false
+    if (root.hotspotPassword === "") {
+      root.refreshHotspot()
+    }
     root.generateHotspotQr()
     Qt.callLater(function() {
       if (root.hotspotQrOpen && hotspotKeyCatcher) {
@@ -1434,7 +1449,8 @@ Panel {
     hotspotQrProc.secret = root.hotspotPassword || ""
     hotspotQrProc.command = [
       "bash", "-c", Model.hotspotQrScript, "hotspot-qr",
-      root.hotspotSsid || "Omarchy-Hotspot"
+      root.hotspotSsid || "Omarchy-Hotspot",
+      root.hotspotUuid || ""
     ]
     hotspotQrProc.running = true
   }
@@ -1689,7 +1705,7 @@ Panel {
 
   Process {
     id: wiredProc
-    command: ["bash", "-c", Model.wiredQueryScript]
+    command: ["timeout", "10s", "bash", "-c", Model.wiredQueryScript]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.updateWired(text)
@@ -1722,7 +1738,7 @@ Panel {
 
   Process {
     id: hotspotProc
-    command: ["bash", "-c", Model.hotspotQueryScript]
+    command: ["timeout", "10s", "bash", "-c", Model.hotspotQueryScript]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.updateHotspot(text)
