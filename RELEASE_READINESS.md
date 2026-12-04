@@ -1,17 +1,17 @@
 # Release Readiness Report — `v1.3.0` (`community.network`)
 
-- **Verdict**: `DOCUMENTATION_FOLLOW_UP_IN_PROGRESS` — the GitHub Release is published and the current code commit passed CI; documentation corrections are being committed on `main`. Re-run CI and realign `v1.3.0` to the final documentation commit before updating the marketplace submission.
+- **Verdict**: `READY_FOR_MARKETPLACE_UPDATE` — release documentation is synchronized, the published `v1.3.0` tag resolves to the final `main` commit, and both required CI jobs passed on that exact commit.
 - **Repository**: `Guneshbari/omarchy-network`
-- **Release code commit**: `127100316ec19f353c934218d5921badc140e6f3` (Omarchy 4.6 integration and runtime fixes)
+- **Final release commit**: `5f97f7b2e2f6c2e07633e988d35f8a7e81271d42` (Omarchy 4.6 integration, runtime fixes, and synchronized release documentation)
 - **Merged PR**: [PR #5](https://github.com/Guneshbari/omarchy-network/pull/5)
 - **PR status**: Merged
 - **Target version**: `1.3.0` (`manifest.json`)
 - **Original baseline**: `770ee55e0cbe5291acd9191df943d3db6b9f2d1f`
 - **PR merge commit**: `54d1f017e0689bc02017211ca4c4f2fdcfeb9001`
-- **Current remote tag target**: `127100316ec19f353c934218d5921badc140e6f3` (verified from `git ls-remote`; tag currently predates the documentation-only follow-up commits)
-- **Documentation follow-up**: README and CHANGELOG updates are being committed on `main`; this report is being synchronized in the same follow-up
+- **Current remote tag target**: `5f97f7b2e2f6c2e07633e988d35f8a7e81271d42` (verified from the supplied `git ls-remote` output)
+- **Documentation follow-up**: README, CHANGELOG, and this release-readiness report are synchronized on `main`
 - **Manifest version**: `1.3.0`
-- **Remote `v1.3.0` tag**: Present; annotated tag object `40192051b2fc5620e7ad821322e3f662fba3dc15`, peeled target `127100316ec19f353c934218d5921badc140e6f3` (last verified before the documentation follow-up commits).
+- **Remote `v1.3.0` tag**: Present; annotated tag object `c4d79f07f8cc8debed699b51405501accdfd1c2f`, peeled target `5f97f7b2e2f6c2e07633e988d35f8a7e81271d42` (verified after final documentation updates).
 - **GitHub Release**: Published — [Network Manager v1.3.0](https://github.com/Guneshbari/omarchy-network/releases/tag/v1.3.0)
 - **Marketplace listing**: Existing `community.network` listing; verification/update draft prepared but not yet submitted
 - **Scope exclusion**: PR #3 / WireGuard / VPN support is intentionally excluded from `v1.3.0`.
@@ -20,7 +20,7 @@
 
 ## 1. Release State and Repository Verification
 
-The release implementation was merged into `main` through PR #5. The Omarchy 4.6 follow-up is at commit `127100316ec19f353c934218d5921badc140e6f3`. The annotated `v1.3.0` tag was force-aligned to that commit and independently confirmed by `git ls-remote`. Subsequent documentation-only corrections are now being added to `main`; therefore the tag will need one final alignment after those corrections and their CI run.
+The release implementation was merged into `main` through PR #5. The final release commit is `5f97f7b2e2f6c2e07633e988d35f8a7e81271d42`. The annotated `v1.3.0` tag was force-aligned to that exact commit and independently confirmed by the supplied `git ls-remote` output. GitHub Actions run #27 passed both required jobs on this exact commit.
 
 | Item | Verified state |
 |---|---|
@@ -28,24 +28,24 @@ The release implementation was merged into `main` through PR #5. The Omarchy 4.6
 | PR merge commit | `54d1f017e0689bc02017211ca4c4f2fdcfeb9001` |
 | Release code commit | `127100316ec19f353c934218d5921badc140e6f3` |
 | Manifest version | `1.3.0` |
-| Remote annotated tag object (last verified) | `40192051b2fc5620e7ad821322e3f662fba3dc15` |
-| Remote tag target (`v1.3.0^{}`, peeled; last verified) | `127100316ec19f353c934218d5921badc140e6f3` |
-| Tag target matches current `main` after documentation follow-up | **Pending final retag** |
-| CI on code commit `1271003` | **PASS** — runs #21 and #22; both jobs succeeded |
+| Remote annotated tag object | `c4d79f07f8cc8debed699b51405501accdfd1c2f` |
+| Remote tag target (`v1.3.0^{}`, peeled) | `5f97f7b2e2f6c2e07633e988d35f8a7e81271d42` |
+| Tag target matches final release commit | **Yes — verified** |
+| CI on final release commit | **PASS** — run #27; both required jobs succeeded |
 | GitHub Release | **Published** — [v1.3.0](https://github.com/Guneshbari/omarchy-network/releases/tag/v1.3.0) |
 | Marketplace update draft | **Prepared; submission pending** |
 
-The remote annotated tag currently resolves to `127100316ec19f353c934218d5921badc140e6f3`, as shown by the latest supplied `git ls-remote` output. GitHub Actions runs #21 and #22 both completed successfully on that code commit, with both validation and checksum jobs passing. README and CHANGELOG corrections are now additional documentation-only commits on `main`; they are not covered by those earlier CI runs. Once this report is committed, run CI on the new `main` HEAD, then move the annotated `v1.3.0` tag to that exact tested commit.
+The supplied `git ls-remote` output confirms that the remote annotated `v1.3.0` tag peels to `5f97f7b2e2f6c2e07633e988d35f8a7e81271d42`. GitHub Actions run #27 completed successfully on that exact commit. Both the static validation/mock test job and pinned create_ap checksum job passed.
 
 ## 2. Automated Verification
 
 ### 2.1 Tag-triggered CI verification
 
-**Latest verified code-commit runs #22 and #21** — [Run #22](https://github.com/Guneshbari/omarchy-network/actions/runs/47429834145) · [Run #21](https://github.com/Guneshbari/omarchy-network/actions/runs/47424758345)
+**Final release commit CI run #27** — [View workflow run](https://github.com/Guneshbari/omarchy-network/actions/runs/47433374588)
 
-- Commit: `127100316ec19f353c934218d5921badc140e6f3`
-- Event: Push to `main` (documentation follow-up commits are later than these runs)
-- Run IDs: `47429834145` and `47424758345`
+- Commit: `5f97f7b2e2f6c2e07633e988d35f8a7e81271d42`
+- Event: Push to `main`
+- Run ID: `47433374588`
 - Overall conclusion: **SUCCESS**
 - Status: Completed
 
@@ -54,9 +54,9 @@ The remote annotated tag currently resolves to `127100316ec19f353c934218d5921bad
 | Static Validation & Mocked Tests (Ubuntu) | **PASS** |
 | Verify Pinned create_ap Checksum | **PASS** |
 
-Both jobs passed in each of runs #21 and #22: `Static Validation & Mocked Tests (Ubuntu)` and `Verify Pinned create_ap Checksum`. These runs validate code commit `127100316ec19f353c934218d5921badc140e6f3`, not the later README, CHANGELOG, and readiness-report documentation commits.
+Both required jobs passed in run #27 on final commit `5f97f7b2e2f6c2e07633e988d35f8a7e81271d42`: `Static Validation & Mocked Tests (Ubuntu)` and `Verify Pinned create_ap Checksum`.
 
-**Commit boundary:** Runs #21 and #22 validate `127100316...`. Later documentation commits must receive a fresh CI run before the tag is moved. Do not describe runs #21/#22 as testing commits created after those runs.
+**Commit boundary:** Run #27 validates the final release commit, including the documentation updates. The remote `v1.3.0` tag points to that same commit.
 
 ### 2.2 Earlier CI history
 
@@ -83,7 +83,7 @@ The following local results were recorded during release preparation:
 
 The local validator's one skipped check was ShellCheck because it was not installed on the local host at that time. ShellCheck is installed and exercised by the successful Ubuntu CI job.
 
-These are historical release-preparation results; they do not establish that the current documentation-only commits have been tested locally or by CI.
+These are the final release verification results for commit `5f97f7b2e2f6c2e07633e988d35f8a7e81271d42`; both required CI jobs passed.
 
 ## 3. Manual Runtime Verification
 
@@ -156,7 +156,7 @@ Wired and hotspot background queries use finite timeouts. Overlapping clipboard 
 The repository includes strict manifest and entry-point checks, symlink detection, embedded Bash syntax checks, installer parity validation, source safety scans, and Node/Python regression suites. GitHub Actions uses SHA-pinned actions and read-only repository permissions, with separate Ubuntu static/mocked validation and pinned `create_ap` checksum verification.
 
 ### 5.6 Documentation and UI assets
-The README and changelog now cover the Omarchy 4.6 lazy panel lifecycle, current and legacy ShellIpc targets, null-safe theme fallback, Ethernet hardware gating, secret stdin lifecycle, and manifest clone metadata. `CONTRIBUTING.md` remains consistent with the current security and validation model. `BASELINE_AUDIT.md` is a historical audit of the earlier `770ee55` baseline and should remain unchanged as a historical record. Screenshots and preview assets reflect the three-tab interface; displayed IP addresses, SSIDs, and QR imagery have been sanitized in the updated assets.
+The README and changelog cover the Omarchy 4.6 lazy panel lifecycle, current and legacy ShellIpc targets, null-safe theme fallback, Ethernet hardware gating, secret stdin lifecycle, and manifest clone metadata. `CONTRIBUTING.md` remains consistent with the current security and validation model. `BASELINE_AUDIT.md` remains a historical audit of the earlier `770ee55` baseline. Screenshots and preview assets reflect the three-tab interface; displayed IP addresses, SSIDs, and QR imagery have been sanitized in the updated assets.
 
 ## 6. Remaining Documented Limitations
 
@@ -180,23 +180,21 @@ These are platform and environment constraints, not outstanding failures in the 
 
 ## 7. Release Sign-Off and Publication
 
-The implementation is merged, GitHub Release `v1.3.0` is published, and the code commit `127100316...` passed both CI jobs in runs #21 and #22. Documentation-only follow-up commits are being finalized and still require CI and final tag alignment.
+The implementation is merged, GitHub Release `v1.3.0` is published, the remote annotated tag peels to final commit `5f97f7b2e2f6c2e07633e988d35f8a7e81271d42`, and both required CI jobs passed on that commit in run #27.
 
 | Publication item | Current state |
 |---|---|
 | Release implementation merged | **Complete** |
-| Annotated `v1.3.0` tag | **Currently points to code commit; final documentation retag pending** |
-| CI for code commit `1271003` | **Passed (runs #21 and #22)** |
+| Annotated `v1.3.0` tag | **Complete; points to final tested commit** |
+| CI for final release commit | **Passed (run #27)** |
 | GitHub Release | **Published** — [v1.3.0](https://github.com/Guneshbari/omarchy-network/releases/tag/v1.3.0) |
 | Marketplace verification/update draft | **Prepared; submission pending** |
 
 Publication sequence:
 
-1. Wait for the current documentation-head CI run to complete and confirm both jobs pass.
-2. Recreate the annotated `v1.3.0` tag at that exact tested `main` commit, force-update the remote tag, and verify that `refs/tags/v1.3.0^{}` equals the tested commit SHA.
-3. Confirm the already-published GitHub Release remains attached to `v1.3.0` and retains the correct title and notes.
-4. Update the prepared marketplace verification/update draft to reference the final commit SHA and existing `v1.3.0` release, then submit it manually.
-5. Record the final tag object/peeled SHA and marketplace issue URL/status here after verification.
+1. Confirm the published GitHub Release remains attached to `v1.3.0` and retains the correct title and notes.
+2. Update the prepared marketplace verification/update draft to reference final commit `5f97f7b2e2f6c2e07633e988d35f8a7e81271d42` and the existing `v1.3.0` release, then submit it manually.
+3. Record the marketplace issue URL and status here after the issue is created.
 
 The GitHub Release is already published. Do not report the marketplace update as submitted until the issue is actually created.
 
@@ -206,4 +204,4 @@ The `v1.3.0` release includes the security, compatibility, reliability, UI, vali
 
 WireGuard/VPN integration from PR #3 remains intentionally excluded. It must continue to be developed and reviewed independently and must not be included in the `v1.3.0` release source.
 
-**Final release acceptance criterion:** `manifest.json` and the marketplace submission both identify version `1.3.0`; both CI jobs pass on the final `main` commit; the annotated `v1.3.0` tag peels to that exact commit; the published GitHub Release remains attached to that tag; and the marketplace verification/update issue references the same final commit.
+**Final release acceptance criterion:** `manifest.json` and the marketplace submission both identify version `1.3.0`; both CI jobs pass on final commit `5f97f7b2e2f6c2e07633e988d35f8a7e81271d42`; the annotated `v1.3.0` tag peels to that exact commit; and the published GitHub Release remains attached to that tag. Marketplace update submission remains the only outstanding publication action.
