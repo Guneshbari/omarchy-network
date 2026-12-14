@@ -575,6 +575,8 @@ Panel {
       // the 100ms window reuses the running timer and re-enables the scanner
       // almost immediately, undoing the deferral #6605 restored.
       scanRestart.stop()
+      scanDone.stop()
+      scanning = false
       // Reset throughput tracking so the next open doesn't compute a fake
       // rate from a sample taken minutes ago.
       prevSampleTime = 0
@@ -891,8 +893,16 @@ Panel {
     if (opened && wifiDevice && !root.hotspotActive) {
       if (scanWifi) {
         scanning = true
+        scanDone.stop()
         setScannerEnabled(false)
-        scanRestart.start()
+        scanRestart.restart()
+        if (!wifiRescanProc.running && Networking.wifiEnabled) {
+          var devName = wifiDevice && wifiDevice.name ? String(wifiDevice.name) : ""
+          wifiRescanProc.command = (devName !== "" && /^[A-Za-z0-9_.-]+$/.test(devName))
+            ? ["nmcli", "device", "wifi", "rescan", "ifname", devName]
+            : ["nmcli", "device", "wifi", "rescan"]
+          wifiRescanProc.running = true
+        }
       } else {
         setScannerEnabled(true)
       }
@@ -1031,7 +1041,9 @@ Panel {
     }
     wifiNetworks = Model.sortWifiRows(nets)
     wifiStationAvailable = !!wifiDevice
-    scanning = false
+    if (!scanRestart.running && !scanDone.running && !wifiRescanProc.running) {
+      scanning = false
+    }
   }
 
   function wifiSectionTitle(index) {
@@ -1677,6 +1689,16 @@ Panel {
   }
 
   Process {
+    id: wifiRescanProc
+    onExited: function() {
+      if (root.opened && root.wifiDevice && !root.hotspotActive) {
+        root.setScannerEnabled(true)
+      }
+      root.syncWifiNetworks()
+    }
+  }
+
+  Process {
     id: dnsProc
     command: ["omarchy-dns"]
     stdout: StdioCollector {
@@ -2142,7 +2164,7 @@ Panel {
       }
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onTextKey: function(t) {
-        if (t === "r" || t === "R") root.refresh()
+        if (t === "r" || t === "R") root.refresh(true)
         else if (t === "w" || t === "W") root.toggleNetwork()
         else if (t === "n" || t === "N") root.openNmtui()
         else if (t === "h" || t === "H") root.toggleHotspot()
@@ -2608,11 +2630,38 @@ Panel {
         foreground: root.panelForeground
       }
 
-      PanelSectionHeader {
-        visible: root.wifiStationAvailable && root.scanning
-        text: "SCANNING WI-FI…"
-        foreground: root.panelForeground
-        fontFamily: root.panelFontFamily
+      Item {
+        visible: root.wifiStationAvailable
+        width: parent.width
+        implicitHeight: Math.max(wifiListHeader.implicitHeight, wifiRefreshBtn.implicitHeight)
+
+        PanelSectionHeader {
+          id: wifiListHeader
+          text: root.scanning ? "SCANNING WI-FI…" : "AVAILABLE NETWORKS"
+          foreground: root.panelForeground
+          fontFamily: root.panelFontFamily
+          anchors.left: parent.left
+          anchors.verticalCenter: parent.verticalCenter
+        }
+
+        Button {
+          id: wifiRefreshBtn
+          visible: Networking.wifiEnabled && !root.hotspotActive
+          iconText: "󰑐"
+          text: root.scanning ? "Scanning" : "Refresh"
+          iconSpinning: root.scanning
+          tooltipText: "Rescan Wi-Fi networks (R)"
+          fontSize: Style.font.caption
+          iconSize: Style.font.bodySmall
+          foreground: root.panelForeground
+          fontFamily: root.panelFontFamily
+          bordered: true
+          horizontalPadding: Style.space(6)
+          verticalPadding: Style.space(2)
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          onClicked: root.refresh(true)
+        }
       }
 
       // Scrollable network list — cap the height so a busy neighbourhood
@@ -2909,6 +2958,7 @@ Panel {
                   font.family: root.panelFontFamily
                   font.pixelSize: Style.font.bodySmall
                   elide: Text.ElideRight
+                  width: Math.min(implicitWidth, Math.max(0, parent.width - hotspotPwdEyeBtn.width - Style.space(4)))
                   anchors.verticalCenter: parent.verticalCenter
                 }
 
@@ -3251,36 +3301,57 @@ Panel {
               font.bold: true
             }
 
-            TextField {
-              id: hotspotPasswordField
-              maximumLength: 63
+            Item {
               width: parent.width
-              password: true
-              revealed: root.hotspotPasswordVisible
-              text: root.hotspotDraftPassword
-              font.family: root.panelFontFamily
-              font.pixelSize: Style.font.bodySmall
-              foreground: root.panelForeground
-              horizontalPadding: Style.spacing.controlGap
-              verticalPadding: Style.spacing.controlPaddingY
-              placeholderText: "Min 8 characters"
-              onTextChanged: root.hotspotDraftPassword = text
-              onActiveFocusChanged: root.hotspotInputFocused = activeFocus
-              Keys.onPressed: function(event) {
-                if (root.isPasteKey(event)) { root.boundedPaste(hotspotPasswordField, 63); event.accepted = true; return }
-                if (event.key === Qt.Key_Tab || event.key === Qt.Key_Down) {
-                  hotspotSaveBtn.forceActiveFocus()
-                  event.accepted = true
-                } else if (event.key === Qt.Key_Backtab || event.key === Qt.Key_Up) {
-                  hotspotSsidField.forceActiveFocus()
-                  event.accepted = true
-                } else if (event.key === Qt.Key_Escape) {
-                  root.cancelHotspotEdit()
-                  event.accepted = true
+              implicitHeight: hotspotPasswordField.implicitHeight
+
+              TextField {
+                id: hotspotPasswordField
+                maximumLength: 63
+                width: parent.width
+                password: true
+                revealed: root.hotspotPasswordVisible
+                text: root.hotspotDraftPassword
+                font.family: root.panelFontFamily
+                font.pixelSize: Style.font.bodySmall
+                foreground: root.panelForeground
+                horizontalPadding: Style.spacing.controlGap
+                trailingPadding: hotspotEditPwdEyeBtn.implicitWidth + Style.space(6)
+                verticalPadding: Style.spacing.controlPaddingY
+                placeholderText: "Min 8 characters"
+                onTextChanged: root.hotspotDraftPassword = text
+                onActiveFocusChanged: root.hotspotInputFocused = activeFocus
+                Keys.onPressed: function(event) {
+                  if (root.isPasteKey(event)) { root.boundedPaste(hotspotPasswordField, 63); event.accepted = true; return }
+                  if (event.key === Qt.Key_Tab || event.key === Qt.Key_Down) {
+                    hotspotSaveBtn.forceActiveFocus()
+                    event.accepted = true
+                  } else if (event.key === Qt.Key_Backtab || event.key === Qt.Key_Up) {
+                    hotspotSsidField.forceActiveFocus()
+                    event.accepted = true
+                  } else if (event.key === Qt.Key_Escape) {
+                    root.cancelHotspotEdit()
+                    event.accepted = true
+                  }
                 }
+                // Swallow middle-click so Qt never pastes the primary selection itself.
+                MouseArea { anchors.fill: parent; acceptedButtons: Qt.MiddleButton; onPressed: function(mouse) { mouse.accepted = true } }
               }
-              // Swallow middle-click so Qt never pastes the primary selection itself.
-              MouseArea { anchors.fill: parent; acceptedButtons: Qt.MiddleButton; onPressed: function(mouse) { mouse.accepted = true } }
+
+              Button {
+                id: hotspotEditPwdEyeBtn
+                anchors.right: hotspotPasswordField.right
+                anchors.rightMargin: Style.space(4)
+                anchors.verticalCenter: hotspotPasswordField.verticalCenter
+                iconText: root.hotspotPasswordVisible ? "󰈈" : "󰈉"
+                tooltipText: root.hotspotPasswordVisible ? "Hide passphrase" : "Show passphrase"
+                fontSize: Style.font.caption
+                foreground: root.panelForeground
+                fontFamily: root.panelFontFamily
+                horizontalPadding: Style.space(4)
+                verticalPadding: Style.space(2)
+                onClicked: root.hotspotPasswordVisible = !root.hotspotPasswordVisible
+              }
             }
           }
 

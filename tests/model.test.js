@@ -249,4 +249,23 @@ describe("Embedded script security and regression invariants", () => {
       assert.match(qml, new RegExp(`${procId}\\.stdinEnabled = true`));
     }
   });
+
+  it("includes Wi-Fi rescan refresh button and hotspot edit passphrase visibility toggle", () => {
+    const qml = fs.readFileSync(path.join(REPO_ROOT, "Panel.qml"), "utf8");
+
+    // Wi-Fi refresh button and rescan lifecycle
+    const refreshMatch = qml.match(/id:\s*wifiRefreshBtn[\s\S]*?onClicked:\s*root\.refresh\(true\)/);
+    assert.ok(refreshMatch, "Expected wifiRefreshBtn calling root.refresh(true)");
+    assert.match(refreshMatch[0], /iconSpinning:\s*root\.scanning/);
+    assert.match(qml, /if \(t === "r" \|\| t === "R"\) root\.refresh\(true\)/);
+    assert.match(qml, /if \(!scanRestart\.running && !scanDone\.running && !wifiRescanProc\.running\) \{\s*scanning = false\s*\}/);
+    assert.match(qml, /id:\s*wifiRescanProc\b/);
+    assert.match(qml, /wifiRescanProc\.command = [\s\S]*?\["nmcli",\s*"device",\s*"wifi",\s*"rescan"/);
+
+    // Hotspot edit passphrase visibility toggle
+    const hotspotEditPwdMatch = qml.match(/id:\s*hotspotPasswordField[\s\S]*?id:\s*hotspotEditPwdEyeBtn[\s\S]*?hotspotBandRow/);
+    assert.ok(hotspotEditPwdMatch, "Expected hotspotEditPwdEyeBtn next to hotspotPasswordField");
+    assert.match(hotspotEditPwdMatch[0], /trailingPadding:/);
+    assert.match(hotspotEditPwdMatch[0], /onClicked:\s*root\.hotspotPasswordVisible = !root\.hotspotPasswordVisible/);
+  });
 });
