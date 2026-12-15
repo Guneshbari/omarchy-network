@@ -595,6 +595,119 @@ class HotspotAndEnterpriseTests(unittest.TestCase):
             self.assertEqual(st["connections"][0]["peap_password"], "MyPeapSecret")
             self.assertEqual(st["connections"][0]["domain"], "radius.corp.example")
 
+    def test_hotspot_start_builds_validated_config_on_privileged_side(self):
+        import base64
+        import hashlib
+
+        with MockSandbox() as sb:
+            u_ap = "77777777-8888-4999-8aaa-bbbbbbbbbbbb"
+            secret = r"Pass\Word!123"
+            self._install_common_mocks(
+                sb,
+                {
+                    "devices": [("wlan0", "wifi", "connected")],
+                    "iw_freq": {"wlan0": "2437"},
+                    "connections": [
+                        {
+                            "uuid": u_ap,
+                            "id": "Hotspot",
+                            "type": "802-11-wireless",
+                            "mode": "ap",
+                            "ssid": r"Cafe\Net",
+                            "psk": secret,
+                            "band": "bg",
+                            "active": False,
+                        }
+                    ],
+                },
+            )
+            fake_create_ap = sb.local_bin_dir / "create_ap"
+            fake_create_ap.write_text(
+                "#!/usr/bin/env python3\n"
+                f"# {sb.run_dir}/create_ap.\n"
+                "import json, os, sys\n"
+                "cfg_path = sys.argv[sys.argv.index('--config') + 1] if '--config' in sys.argv else ''\n"
+                "cfg_text = open(cfg_path, encoding='utf-8').read() if cfg_path else ''\n"
+                "cfg_mode = oct(os.stat(cfg_path).st_mode & 0o777) if cfg_path else ''\n"
+                "with open(os.environ['MOCK_LOG'], 'a', encoding='utf-8') as lf:\n"
+                "    lf.write(json.dumps({'tool': 'create_ap', 'args': sys.argv[1:], 'cfg_path': cfg_path, 'cfg_mode': cfg_mode, 'cfg_text': cfg_text}) + '\\n')\n",
+                encoding="utf-8",
+            )
+            fake_create_ap.chmod(0o755)
+            fake_sha = hashlib.sha256(fake_create_ap.read_bytes()).hexdigest()
+
+            # 1) Verify unprivileged hotspotApplyScript toggle->start never creates/passes a user config file
+            #    and keeps passphrase out of pkexec argv.
+            apply_res = sb.run_bash_script(
+                MODEL["hotspotApplyScript"],
+                args=["toggle", "Hotspot", r"Cafe\Net", "bg", u_ap],
+                stdin_text=secret + "\n",
+            )
+            pk_calls = [c for c in sb.read_calls() if c["tool"] == "pkexec"]
+            self.assertEqual(len(pk_calls), 1, msg=apply_res.stderr)
+            self.assertNotIn("--config", pk_calls[0]["args"])
+            self.assertEqual(
+                pk_calls[0]["args"],
+                ["bash", "-s", "create-ap-root", "start", "wlan0", "wlan0", "192.168.12.1", "1.1.1.1,8.8.8.8", "1", "[SHORT-GI-20]", "default", r"Cafe\Net"],
+            )
+            for arg in pk_calls[0]["args"]:
+                self.assertNotIn(secret, arg)
+
+            # 2) Verify privileged createApRootHelper validates inputs, rejects tampered args/flags,
+            #    and builds a 0600 root-only config inside rundir with hardcoded destination keys.
+            sb.write_exe(
+                "stat",
+                "#!/usr/bin/env python3\n"
+                "import os, sys\n"
+                "fmt = sys.argv[sys.argv.index('-c') + 1]\n"
+                "path = sys.argv[-1]\n"
+                "st = os.stat(path)\n"
+                "print(0 if fmt == '%u' else oct(st.st_mode & 0o777)[2:].zfill(3))\n",
+            )
+            helper_src = (
+                MODEL["createApRootHelper"]
+                .replace("export PATH=/usr/sbin:/usr/bin:/sbin:/bin", f"export PATH={sb.bin_dir}:/usr/sbin:/usr/bin:/sbin:/bin")
+                .replace(f'PINNED_SHA="{MODEL["createApPatchedSha256"]}"', f'PINNED_SHA="{fake_sha}"')
+                .replace("/usr/local/bin/create_ap", str(fake_create_ap))
+                .replace("/usr/local/bin", str(sb.local_bin_dir))
+                .replace("/run/create_ap", str(sb.run_dir))
+            )
+            pwd_b64 = base64.b64encode(secret.encode("ascii")).decode("ascii")
+
+            bad_flag = sb.run_bash_script(
+                f"CREATE_AP_PWD_B64={pwd_b64}\n" + helper_src,
+                args=["create-ap-root", "start", "--config", "/tmp/evil.conf"],
+                rewrite_paths=False,
+            )
+            self.assertNotEqual(bad_flag.returncode, 0)
+
+            bad_dns = sb.run_bash_script(
+                f"CREATE_AP_PWD_B64={pwd_b64}\n" + helper_src,
+                args=["create-ap-root", "start", "wlan0", "eth0", "192.168.12.1", "1.1.1.1,", "1", "[HT40+]", "bg", "MyAP"],
+                rewrite_paths=False,
+            )
+            self.assertNotEqual(bad_dns.returncode, 0)
+
+            ok = sb.run_bash_script(
+                f"CREATE_AP_PWD_B64={pwd_b64}\n" + helper_src,
+                args=["create-ap-root", "start", "wlan0", "eth0", "192.168.12.1", "1.1.1.1,8.8.8.8", "1", "[HT40+]", "2.4", r"Cafe\Net"],
+                rewrite_paths=False,
+            )
+            self.assertEqual(ok.returncode, 0, msg=ok.stderr)
+            cap_calls = [c for c in sb.read_calls() if c["tool"] == "create_ap"]
+            self.assertEqual(len(cap_calls), 1)
+            self.assertTrue(cap_calls[0]["cfg_path"].startswith(str(sb.run_dir) + "/ap.conf."))
+            self.assertEqual(cap_calls[0]["cfg_mode"], "0o600")
+            cfg_lines = cap_calls[0]["cfg_text"].splitlines()
+            self.assertIn("DAEMON_PIDFILE=", cfg_lines)
+            self.assertIn("DAEMON_LOGFILE=/dev/null", cfg_lines)
+            self.assertIn("DNS_LOGFILE=", cfg_lines)
+            self.assertIn("ADDN_HOSTS=", cfg_lines)
+            self.assertIn("DHCP_HOSTS=", cfg_lines)
+            self.assertIn("MAC_FILTER_ACCEPT=/etc/hostapd/hostapd.accept", cfg_lines)
+            self.assertIn(r"SSID=Cafe\\Net", cfg_lines)
+            self.assertIn(r"PASSPHRASE=Pass\\Word!123", cfg_lines)
+
 
 if __name__ == "__main__":
     unittest.main()

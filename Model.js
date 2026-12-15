@@ -446,10 +446,10 @@ var createApPatchedSha256 = "71f675c926e70211f814154068f56189917a7e967ed7f3db815
 
 // Runs as root through pkexec. Executes only that exact build, so the state it keeps
 // (including the *.pid files it later kill -9s) is never somewhere another user can
-// write; it never sees a passphrase (that reaches create_ap only through a private
-// --config file).
+// write; it validates every start parameter and writes the final --config file under
+// root-only /run/create_ap so a desktop-user process can never redirect file destinations.
 var createApRootHelper =
-  '# create-ap-root <start|stop> [create_ap args]\n' +
+  '# create-ap-root <start|stop> [validated start parameters]\n' +
   '# Runs as root (pkexec). It executes ONLY the audited create_ap build that this plugin\n' +
   '# installs: byte-identical to a pinned SHA-256, root-owned, not writable by anyone else.\n' +
   '# That build keeps every piece of its runtime state (shared dir, mutex lock files,\n' +
@@ -458,8 +458,8 @@ var createApRootHelper =
   '# that in world-writable /tmp, where another local user can recreate a deleted\n' +
   '# directory and plant a PID at any moment, so no check made before exec can be trusted.\n' +
   '# With nothing attacker-writable left to check there is no time-of-check/time-of-use\n' +
-  '# window. No passphrase is passed through here: create_ap reads it from a private\n' +
-  '# --config file.\n' +
+  '# window. No passphrase is passed in argv: start reads CREATE_AP_PWD_B64 from stdin,\n' +
+  '# validates all parameters, and writes the final --config inside /run/create_ap.\n' +
   'set -u\n' +
   'export PATH=/usr/sbin:/usr/bin:/sbin:/bin\n' +
   'umask 022\n' +
@@ -514,6 +514,118 @@ var createApRootHelper =
   '  done\n' +
   '}\n' +
   '\n' +
+  'valid_iface() {\n' +
+  '  [[ -n "$1" && "$1" =~ ^[A-Za-z0-9_.:-]+$ ]]\n' +
+  '}\n' +
+  '\n' +
+  'valid_ipv4() {\n' +
+  '  local re="^([0-9]{1,3})\\.([0-9]{1,3})\\.([0-9]{1,3})\\.([0-9]{1,3})$"\n' +
+  '  [[ "$1" =~ $re ]] || return 1\n' +
+  '  local i\n' +
+  '  for i in 1 2 3 4; do\n' +
+  '    (( 10#${BASH_REMATCH[$i]} <= 255 )) || return 1\n' +
+  '  done\n' +
+  '  return 0\n' +
+  '}\n' +
+  '\n' +
+  'valid_dhcp_dns() {\n' +
+  '  [[ -z "$1" || "$1" == "gateway" ]] && return 0\n' +
+  '  [[ "$1" == *, ]] && return 1\n' +
+  '  local part parts\n' +
+  '  IFS=, read -ra parts <<< "$1"\n' +
+  '  [[ ${#parts[@]} -gt 0 ]] || return 1\n' +
+  '  for part in "${parts[@]}"; do\n' +
+  '    valid_ipv4 "$part" || return 1\n' +
+  '  done\n' +
+  '  return 0\n' +
+  '}\n' +
+  '\n' +
+  'no_ctrl_lines() {\n' +
+  '  local nl cr\n' +
+  '  printf -v nl "\\n"\n' +
+  '  printf -v cr "\\r"\n' +
+  '  [[ "$1" != *"$nl"* && "$1" != *"$cr"* ]]\n' +
+  '}\n' +
+  '\n' +
+  'valid_ssid() {\n' +
+  '  [[ ${#1} -ge 1 && ${#1} -le 32 ]] && no_ctrl_lines "$1"\n' +
+  '}\n' +
+  '\n' +
+  'valid_passphrase() {\n' +
+  '  local old_lc="${LC_ALL:-}"\n' +
+  '  LC_ALL=C\n' +
+  '  local ok=1\n' +
+  '  if [[ ${#1} -ge 8 && ${#1} -le 63 && "$1" =~ ^[[:print:]]+$ ]] && no_ctrl_lines "$1"; then\n' +
+  '    ok=0\n' +
+  '  fi\n' +
+  '  if [[ -n "$old_lc" ]]; then LC_ALL="$old_lc"; else unset LC_ALL; fi\n' +
+  '  return "$ok"\n' +
+  '}\n' +
+  '\n' +
+  'build_root_config() {\n' +
+  '  [[ $# -eq 8 ]] || refuse "invalid start arguments"\n' +
+  '  local dev="$1" uplink="$2" gw="$3" dhcp_dns="$4" hostapd_n="$5" ht_capab="$6" freq_band="$7" ssid="$8"\n' +
+  '  local pwd_b64="${CREATE_AP_PWD_B64:-}"\n' +
+  '  unset CREATE_AP_PWD_B64\n' +
+  '  [[ -n "$pwd_b64" && "$pwd_b64" =~ ^[A-Za-z0-9+/=]+$ ]] || refuse "missing or invalid passphrase payload"\n' +
+  '  local pwd\n' +
+  '  pwd=$(printf "%s" "$pwd_b64" | base64 -d 2>/dev/null) || refuse "invalid passphrase encoding"\n' +
+  '  valid_iface "$dev" || refuse "invalid Wi-Fi interface"\n' +
+  '  valid_iface "$uplink" || refuse "invalid uplink interface"\n' +
+  '  valid_ipv4 "$gw" || refuse "invalid gateway IP"\n' +
+  '  valid_dhcp_dns "$dhcp_dns" || refuse "invalid DHCP DNS"\n' +
+  '  [[ "$hostapd_n" == "0" || "$hostapd_n" == "1" ]] || refuse "invalid IEEE80211N value"\n' +
+  '  [[ "$ht_capab" == "[SHORT-GI-20]" || "$ht_capab" == "[HT40+]" ]] || refuse "invalid HT_CAPAB value"\n' +
+  '  [[ "$freq_band" == "default" || "$freq_band" == "2.4" || "$freq_band" == "5" ]] || refuse "invalid FREQ_BAND value"\n' +
+  '  valid_ssid "$ssid" || refuse "invalid SSID"\n' +
+  '  valid_passphrase "$pwd" || refuse "invalid passphrase"\n' +
+  '  # create_ap reads this file with a plain `read` (no -r): double backslashes so\n' +
+  '  # SSIDs and passphrases containing one survive intact.\n' +
+  '  local cap_ssid=${ssid//\\\\/\\\\\\\\}\n' +
+  '  local cap_pwd=${pwd//\\\\/\\\\\\\\}\n' +
+  '  umask 077\n' +
+  '  root_conf=$(mktemp "$rundir/ap.conf.XXXXXX") || refuse "cannot create root config"\n' +
+  '  chmod 0600 -- "$root_conf" || refuse "cannot secure root config"\n' +
+  '  {\n' +
+  '    printf "CHANNEL=default\\n"\n' +
+  '    printf "GATEWAY=%s\\n" "$gw"\n' +
+  '    printf "WPA_VERSION=2\\n"\n' +
+  '    printf "ETC_HOSTS=0\\n"\n' +
+  '    printf "DHCP_DNS=%s\\n" "$dhcp_dns"\n' +
+  '    printf "NO_DNS=0\\n"\n' +
+  '    printf "NO_DNSMASQ=0\\n"\n' +
+  '    printf "HIDDEN=0\\n"\n' +
+  '    printf "MAC_FILTER=0\\n"\n' +
+  '    printf "MAC_FILTER_ACCEPT=/etc/hostapd/hostapd.accept\\n"\n' +
+  '    printf "ISOLATE_CLIENTS=0\\n"\n' +
+  '    printf "SHARE_METHOD=nat\\n"\n' +
+  '    printf "IEEE80211N=%s\\n" "$hostapd_n"\n' +
+  '    printf "IEEE80211AC=0\\n"\n' +
+  '    printf "IEEE80211AX=0\\n"\n' +
+  '    printf "HT_CAPAB=%s\\n" "$ht_capab"\n' +
+  '    printf "VHT_CAPAB=\\n"\n' +
+  '    printf "VHT_CHWIDTH=80\\n"\n' +
+  '    printf "DRIVER=nl80211\\n"\n' +
+  '    printf "NO_VIRT=0\\n"\n' +
+  '    printf "COUNTRY=\\n"\n' +
+  '    printf "FREQ_BAND=%s\\n" "$freq_band"\n' +
+  '    printf "NEW_MACADDR=\\n"\n' +
+  '    printf "DAEMONIZE=1\\n"\n' +
+  '    printf "DAEMON_PIDFILE=\\n"\n' +
+  '    printf "DAEMON_LOGFILE=/dev/null\\n"\n' +
+  '    printf "DNS_LOGFILE=\\n"\n' +
+  '    printf "NO_HAVEGED=0\\n"\n' +
+  '    printf "WIFI_IFACE=%s\\n" "$dev"\n' +
+  '    printf "INTERNET_IFACE=%s\\n" "$uplink"\n' +
+  '    printf "SSID=%s\\n" "$cap_ssid"\n' +
+  '    printf "PASSPHRASE=%s\\n" "$cap_pwd"\n' +
+  '    printf "USE_PSK=0\\n"\n' +
+  '    printf "ADDN_HOSTS=\\n"\n' +
+  '    printf "DHCP_HOSTS=\\n"\n' +
+  '  } > "$root_conf" || refuse "cannot write root config"\n' +
+  '  umask 022\n' +
+  '}\n' +
+  '\n' +
   'run_create_ap_root() {\n' +
   '  exec </dev/null\n' +
   '  [[ "${1:-}" == "create-ap-root" ]] && shift\n' +
@@ -522,7 +634,9 @@ var createApRootHelper =
   '      shift\n' +
   '      secure_rundir\n' +
   '      reap_stale_dnsmasq\n' +
-  '      exec "$bin" "$@"\n' +
+  '      local root_conf=""\n' +
+  '      build_root_config "$@"\n' +
+  '      exec "$bin" --config "$root_conf"\n' +
   '      ;;\n' +
   '    stop)\n' +
   '      secure_rundir\n' +
@@ -531,6 +645,7 @@ var createApRootHelper =
   '        pid=$(cat "$d/pid" 2>/dev/null)\n' +
   '        is_create_ap_pid "$pid" && "$bin" --stop "$pid" >/dev/null 2>&1\n' +
   '      done\n' +
+  '      rm -f "$rundir"/ap.conf.*\n' +
   '      reap_stale_dnsmasq\n' +
   '      exit 0\n' +
   '      ;;\n' +
@@ -1157,11 +1272,9 @@ var hotspotApplyScript =
   '\n' +
   '  cap_sec_dir=$(mktemp -d /tmp/create_ap_sec.XXXXXX) || exit 1\n' +
   '  chmod 700 "$cap_sec_dir"\n' +
-  '  cap_conf="$cap_sec_dir/ap.conf"\n' +
   '  cap_log="$cap_sec_dir/ap.log"\n' +
-  '  : > "$cap_conf"\n' +
   '  : > "$cap_log"\n' +
-  '  chmod 600 "$cap_conf" "$cap_log"\n' +
+  '  chmod 600 "$cap_log"\n' +
   '  trap \'rm -rf "$cap_sec_dir"\' EXIT HUP INT QUIT TERM\n' +
   '  # Keep create_ap\'s startup output where the user can read it after a failure\n' +
   '  # (written by the user, never by the root helper).\n' +
@@ -1170,51 +1283,15 @@ var hotspotApplyScript =
   '    mkdir -p -m 700 "$sd" 2>/dev/null && cp -f "$cap_log" "$sd/hotspot-last.log" 2>/dev/null && chmod 600 "$sd/hotspot-last.log" 2>/dev/null\n' +
   '    return 0\n' +
   '  }\n' +
-  '  # create_ap reads this file with a plain `read` (no -r): double backslashes so\n' +
-  '  # SSIDs and passphrases containing one survive intact.\n' +
-  '  cap_ssid=${ssid//\\\\/\\\\\\\\}\n' +
-  '  cap_pwd=${pwd//\\\\/\\\\\\\\}\n' +
-  '  # Same keys, same order as `create_ap --mkconfig` writes (verified against upstream).\n' +
+  '  # Pass the passphrase (base64) and helper script on stdin (`bash -s`) so neither\n' +
+  '  # enters pkexec argv (or Polkit prompt text) and no desktop-user-writable config\n' +
+  '  # file is ever passed to the root helper; the privileged helper validates all\n' +
+  '  # parameters and writes the final --config inside root-only /run/create_ap.\n' +
+  '  pwd_b64=$(printf "%s" "$pwd" | base64 | tr -d "\\n")\n' +
   '  {\n' +
-  '    printf "CHANNEL=default\\n"\n' +
-  '    printf "GATEWAY=%s\\n" "$gw"\n' +
-  '    printf "WPA_VERSION=2\\n"\n' +
-  '    printf "ETC_HOSTS=0\\n"\n' +
-  '    printf "DHCP_DNS=%s\\n" "$dhcp_dns"\n' +
-  '    printf "NO_DNS=0\\n"\n' +
-  '    printf "NO_DNSMASQ=0\\n"\n' +
-  '    printf "HIDDEN=0\\n"\n' +
-  '    printf "MAC_FILTER=0\\n"\n' +
-  '    printf "MAC_FILTER_ACCEPT=/etc/hostapd/hostapd.accept\\n"\n' +
-  '    printf "ISOLATE_CLIENTS=0\\n"\n' +
-  '    printf "SHARE_METHOD=nat\\n"\n' +
-  '    printf "IEEE80211N=%s\\n" "$hostapd_n"\n' +
-  '    printf "IEEE80211AC=0\\n"\n' +
-  '    printf "IEEE80211AX=0\\n"\n' +
-  '    printf "HT_CAPAB=%s\\n" "$ht_capab"\n' +
-  '    printf "VHT_CAPAB=\\n"\n' +
-  '    printf "VHT_CHWIDTH=80\\n"\n' +
-  '    printf "DRIVER=nl80211\\n"\n' +
-  '    printf "NO_VIRT=0\\n"\n' +
-  '    printf "COUNTRY=\\n"\n' +
-  '    printf "FREQ_BAND=%s\\n" "$freq_band"\n' +
-  '    printf "NEW_MACADDR=\\n"\n' +
-  '    printf "DAEMONIZE=1\\n"\n' +
-  '    printf "DAEMON_PIDFILE=\\n"\n' +
-  '    printf "DAEMON_LOGFILE=/dev/null\\n"\n' +
-  '    printf "DNS_LOGFILE=\\n"\n' +
-  '    printf "NO_HAVEGED=0\\n"\n' +
-  '    printf "WIFI_IFACE=%s\\n" "$dev"\n' +
-  '    printf "INTERNET_IFACE=%s\\n" "$uplink"\n' +
-  '    printf "SSID=%s\\n" "$cap_ssid"\n' +
-  '    printf "PASSPHRASE=%s\\n" "$cap_pwd"\n' +
-  '    printf "USE_PSK=0\\n"\n' +
-  '    printf "ADDN_HOSTS=\\n"\n' +
-  '    printf "DHCP_HOSTS=\\n"\n' +
-  '  } > "$cap_conf"\n' +
-  '  # Pass the helper script on stdin (`bash -s`) so the multi-line script never\n' +
-  '  # enters pkexec argv (or Polkit prompt text); only the config path does.\n' +
-  '  printf "%s\\n" "$ap_helper" | pkexec bash -s create-ap-root start --config "$cap_conf" > "$cap_log" 2>&1\n' +
+  '    printf "CREATE_AP_PWD_B64=%s\\n" "$pwd_b64"\n' +
+  '    printf "%s\\n" "$ap_helper"\n' +
+  '  } | pkexec bash -s create-ap-root start "$dev" "$uplink" "$gw" "$dhcp_dns" "$hostapd_n" "$ht_capab" "$freq_band" "$ssid" > "$cap_log" 2>&1\n' +
   '  pk_status=$?\n' +
   '  if [[ $pk_status -ne 0 ]] && grep -qi "not authorized" "$cap_log" 2>/dev/null; then\n' +
   '    echo "Hotspot start cancelled: polkit authorization denied or dismissed." >&2\n' +

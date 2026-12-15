@@ -183,11 +183,15 @@ describe("Embedded script security and regression invariants", () => {
 
     assert.match(Model.hotspotApplyScript, /IFS= read -r pwd/);
     assert.match(Model.hotspotApplyScript, /nmcli connection edit uuid "\$con_uuid"/);
-    assert.match(Model.hotspotApplyScript, /pkexec bash -s create-ap-root start --config "\$cap_conf"/);
+    assert.match(Model.hotspotApplyScript, /pkexec bash -s create-ap-root start "\$dev" "\$uplink" "\$gw" "\$dhcp_dns" "\$hostapd_n" "\$ht_capab" "\$freq_band" "\$ssid"/);
+    assert.doesNotMatch(Model.hotspotApplyScript, /--config "\$cap_conf"/);
     assert.doesNotMatch(Model.hotspotApplyScript, /pkexec bash -c/);
 
     assert.match(Model.hotspotQrScript, /IFS= read -r pwd/);
     assert.match(Model.createApRootHelper, /rundir=\/run\/create_ap/);
+    assert.match(Model.createApRootHelper, /build_root_config/);
+    assert.match(Model.createApRootHelper, /DAEMON_PIDFILE=/);
+    assert.match(Model.createApRootHelper, /DAEMON_LOGFILE=\/dev\/null/);
     assert.doesNotMatch(Model.createApRootHelper, /\/tmp\/create_ap\./);
   });
 
